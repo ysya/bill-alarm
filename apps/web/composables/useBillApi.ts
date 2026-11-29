@@ -1,4 +1,4 @@
-import type { BillDetailDTO, BillDTO, BillListResponse, MonthlySummaryDTO } from '@bill-alarm/shared/types'
+import type { BillDetailDTO, BillDTO, BillListResponse, MonthlySummaryDTO, StatementDetails } from '@bill-alarm/shared/types'
 
 export function useBillApi() {
   const { get, post, patch, del } = useApi()
@@ -35,6 +35,8 @@ export function useBillApi() {
       patch<BillDTO>(`/bills/${id}/transfer`, { transferred, amount, bankAccountId }),
 
     unpay: (id: string) => post<BillDTO>(`/bills/${id}/unpay`),
+
+    readStatementDetails: (id: string) => post<StatementDetails>(`/bills/${id}/statement-details`),
 
     reparse: (id: string) => post<BillDTO>(`/bills/${id}/reparse`),
 

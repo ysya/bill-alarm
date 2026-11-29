@@ -7,6 +7,7 @@
   },
   "exports": {
     "./types": "./types.ts",
+    "./bill-imports": "./bill-imports.ts",
     "./constants": "./constants.ts",
     "./template-parser": "./template-parser.ts",
     "./date": "./date.ts",

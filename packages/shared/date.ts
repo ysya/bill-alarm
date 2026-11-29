@@ -16,7 +16,7 @@ export function isValidYMD(s: string): boolean {
   const [y, m, d] = parseYMD(s)
   if (m < 1 || m > 12 || d < 1) return false
   const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate()
-  return d <= daysInMonth
+  return d >= 1 && d <= daysInMonth
 }
 
 /** Today's calendar date in the runtime's local timezone. */

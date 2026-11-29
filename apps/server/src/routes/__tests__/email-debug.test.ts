@@ -14,6 +14,7 @@ const fakeMessage: EmailMessage = {
   id: 'msg-1',
   subject: 'HSBC 信用卡帳單',
   from: 'estatement@hsbc.com.tw',
+  fromAddress: 'estatement@hsbc.com.tw',
   date: new Date('2026-07-01T00:00:00Z'),
   text: 'body text preview',
   html: '<p>body text preview</p>',

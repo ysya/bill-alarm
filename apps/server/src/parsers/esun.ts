@@ -11,6 +11,7 @@ import { parseAmount, parseDate, extractBillingPeriod, deriveBillingPeriod } fro
  */
 export const esunParser: BillEmailParser = {
   bankCode: 'esun',
+  parseStatementDetails: extractStatementDetails,
 
   parse(text) {
     const amount = extractAmount(text)
@@ -18,12 +19,19 @@ export const esunParser: BillEmailParser = {
     if (amount == null || !dueDate) return null
 
     return {
+      ...extractStatementDetails(text),
       amount,
       minimumPayment: extractMinimumPayment(text),
       dueDate,
       billingPeriod: extractBillingPeriod(text) ?? deriveBillingPeriod(dueDate),
     }
   },
+}
+
+function extractStatementDetails(text: string) {
+  // The first column is a carried balance, not the original prior statement due.
+  const row = text.match(/本期應繳總金額\s+本期最低應繳金額\s+TWD\s+-?\d[\d,]*\s+(-?\d[\d,]*)\s+-?\d[\d,]*\s+\d[\d,]*(?=\s|$)/)
+  return row ? { newCharges: parseAmount(row[1]) } : null
 }
 
 function extractAmount(text: string): number | null {

@@ -286,7 +286,7 @@
             <Button
               v-if="bill.pdfPath"
               variant="outline"
-              :disabled="actionLoading || reparsing || editing"
+              :disabled="actionLoading || reparsing || readingDetails || editing"
               @click="handleReparse"
             >
               <Loader2
@@ -301,6 +301,13 @@
             </Button>
           </CardFooter>
         </Card>
+
+        <BillStatementDetails
+          :bill="bill"
+          :busy="readingDetails"
+          :disabled="actionLoading || reparsing || editing"
+          @read="handleReadDetails"
+        />
 
         <!-- PDF (full width, below info) -->
         <Card v-if="bill.pdfPath">
@@ -490,13 +497,14 @@ function formatDate(date: string | Date): string {
 const route = useRoute()
 const billId = computed(() => route.params.id as string)
 
-const { getById, markAsPaid, update, reparse, remove, unpay } = useBillApi()
+const { getById, markAsPaid, update, reparse, readStatementDetails, remove, unpay } = useBillApi()
 
 const bill = ref<BillDetailDTO | null>(null)
 const loading = ref(true)
 const error = ref(false)
 const actionLoading = ref(false)
 const reparsing = ref(false)
+const readingDetails = ref(false)
 const emailExpanded = ref(false)
 const deleteDialogOpen = ref(false)
 
@@ -575,6 +583,23 @@ async function handleSaveEdit() {
   }
 }
 
+async function handleReadDetails() {
+  if (!bill.value) return
+  const id = bill.value.id
+  readingDetails.value = true
+  try {
+    const details = await readStatementDetails(id)
+    if (bill.value?.id === id) Object.assign(bill.value, details)
+    toast.success('已從原始 PDF 補讀金額明細')
+  }
+  catch (e) {
+    toast.error('補讀失敗', { description: apiErrorMessage(e) })
+  }
+  finally {
+    readingDetails.value = false
+  }
+}
+
 async function handleReparse() {
   if (!bill.value) return
   reparsing.value = true
@@ -592,6 +617,8 @@ async function handleReparse() {
 }
 
 function parseSourceLabel(src: string | null | undefined): string {
+  if (src === 'body') return '郵件內文'
+  if (src === 'manual') return '手動輸入'
   if (src === 'llm') return 'AI 解析'
   if (src === 'template') return '自訂規則'
   if (src === 'hardcoded') return '內建規則'

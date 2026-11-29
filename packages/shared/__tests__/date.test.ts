@@ -10,6 +10,7 @@ describe('isValidYMD', () => {
     expect(isValidYMD('2026-02-29')).toBe(false) // 2026 not a leap year
     expect(isValidYMD('2024-02-29')).toBe(true)
     expect(isValidYMD('2026-13-01')).toBe(false)
+    expect(isValidYMD('2026-07-00')).toBe(false)
     expect(isValidYMD('2026-7-1')).toBe(false)
     expect(isValidYMD('garbage')).toBe(false)
   })

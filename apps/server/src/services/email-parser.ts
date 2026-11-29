@@ -1,17 +1,11 @@
-import fs from 'node:fs/promises'
-import path from 'node:path'
-import { PDF_DIR } from '@/paths.js'
 import { logger } from '@/index.js'
 import prisma from '@/prisma.js'
 import { getEmailProviderFor, type MailboxOwner, type SearchCriteria } from './email/index.js'
-import { extractPdfText, getPdfBuffers } from './pdf-parser.js'
-import { parseBill } from './bill-parser.js'
+import { matchesBankEmail } from './email/statement-body.js'
+import { completedEmailIds, markEmailComplete, processStatementEmail } from './email/statement-message.js'
 import { getSetting, KEYS } from './settings.js'
-import { getBankPdfPassword } from './secrets.js'
 import { scanEvents } from './scan-events.js'
 import type { Bill, Bank } from '../../generated/prisma/client.js'
-import { BillStatus, type ParsedBill } from '@bill-alarm/shared/types'
-import { daysUntil } from '@bill-alarm/shared/date'
 import type { ScanError, ScanErrorStage, ScanItemStatus } from '@bill-alarm/shared/scan'
 
 export type { ScanError }
@@ -43,6 +37,7 @@ export interface ScanResult {
   scanned: number
   newBills: Array<{ bill: Bill; bank: Bank; warning?: string }>
   errors: LoggedScanError[]
+  reviewCount?: number
   skipReason?: string
 }
 
@@ -53,35 +48,8 @@ export interface ScanCallbacks {
   onProgress?: (idx: number, total: number, bank: string | undefined, status: ScanItemStatus, reason?: string) => void
 }
 
-/**
- * Sanity check parsed bill values to catch LLM hallucinations
- * or obviously wrong extraction. Returns error string, or null if OK.
- */
-function sanityCheck(parsed: ParsedBill): string | null {
-  if (!Number.isFinite(parsed.amount)) return '金額非數字'
-  if (Math.abs(parsed.amount) > 500_000) return `金額超出合理範圍 (${parsed.amount})`
-  if (parsed.minimumPayment != null && parsed.minimumPayment > Math.abs(parsed.amount)) {
-    return '最低應繳超過本期應繳總額'
-  }
-  const days = daysUntil(parsed.dueDate)
-  if (days < -90) return '繳款截止日在過去 90 天以前'
-  if (days > 90) return '繳款截止日超過未來 90 天'
-  return null
-}
-
-/** True if this email already produced a bill for THIS user (per-user stable-ID dedup). */
-export async function emailAlreadyProcessed(msgId: string, userId: string): Promise<boolean> {
-  return (await prisma.bill.count({ where: { sourceEmailId: msgId, bank: { userId } } })) > 0
-}
-
-/** True if a bill with the same bank/amount/dueDate exists — catches the same
- *  statement re-ingested under a different email ID (e.g. provider migration). */
-export async function duplicateBillExists(bankId: string, amount: number, dueDate: string): Promise<boolean> {
-  return (await prisma.bill.count({ where: { bankId, amount, dueDate } })) > 0
-}
-
 export async function scanAndProcessEmails(user: ScanUser, callbacks?: ScanCallbacks, retry?: RetryTarget): Promise<ScanResult> {
-  const result: ScanResult = { scanned: 0, newBills: [], errors: [] }
+  const result: ScanResult = { scanned: 0, newBills: [], errors: [], reviewCount: 0 }
 
   // Mailbox is the more fundamental prerequisite: check it before spending a
   // query on banks, and report it even when the user has no banks configured.
@@ -115,11 +83,10 @@ export async function scanAndProcessEmails(user: ScanUser, callbacks?: ScanCallb
       } else {
         const rangeDaysRaw = await getSetting(KEYS.SCAN_RANGE_DAYS)
         const criteria: SearchCriteria = {
-          senders: banks.map((b) => b.emailSenderPattern),
+          banks: banks.map(b => ({ from: b.emailSenderPattern.trim(), subject: b.emailSubjectPattern.trim() })),
           sinceDays: rangeDaysRaw ? Math.max(1, parseInt(rangeDaysRaw)) : 60,
-          hasAttachment: true,
         }
-        logger.info({ senders: criteria.senders, sinceDays: criteria.sinceDays }, 'Email scan criteria')
+        logger.info({ bankCount: banks.length, sinceDays: criteria.sinceDays }, 'Email scan criteria')
         try {
           messageRefs = await session.search(criteria)
         } catch (e) {
@@ -133,6 +100,7 @@ export async function scanAndProcessEmails(user: ScanUser, callbacks?: ScanCallb
       logger.info({ count: messageRefs.length }, 'Found emails to process')
       callbacks?.onStart?.(messageRefs.length)
 
+      const completed = await completedEmailIds(banks.map(b => b.id), session.mailboxKey, messageRefs.map(m => m.id))
       for (let i = 0; i < messageRefs.length; i++) {
         const msgRef = messageRefs[i]
         const msgId = msgRef.id
@@ -148,8 +116,8 @@ export async function scanAndProcessEmails(user: ScanUser, callbacks?: ScanCallb
           progressReason = reason
         }
         try {
-          if (await emailAlreadyProcessed(msgId, user.id)) {
-            progressReason = '此信件已建立過帳單'
+          if (completed.has(msgId)) {
+            progressReason = '此信件已處理過'
             continue
           }
           let email
@@ -164,10 +132,7 @@ export async function scanAndProcessEmails(user: ScanUser, callbacks?: ScanCallb
             continue
           }
 
-          const bank = banks.find((b) =>
-            email.from.toLowerCase().includes(b.emailSenderPattern.toLowerCase()) &&
-            email.subject.includes(b.emailSubjectPattern),
-          )
+          const bank = banks.find(b => matchesBankEmail(email, b))
           if (!bank) {
             progressReason = '無對應銀行'
             continue
@@ -176,103 +141,16 @@ export async function scanAndProcessEmails(user: ScanUser, callbacks?: ScanCallb
           bankId = bank.id
           progressStatus = 'matched'
 
-          const pdfBuffers = await getPdfBuffers(email.attachments)
-          if (pdfBuffers.length === 0) {
-            logger.debug({ msgId, bank: bank.name }, 'No PDF attachments found')
-            progressReason = '無 PDF 附件'
-            continue
+          const processed = await processStatementEmail(bank, email, session.mailboxKey)
+          result.reviewCount = (result.reviewCount ?? 0) + processed.reviewCount
+          result.newBills.push(...processed.bills.map(bill => ({ bill, bank })))
+          progressReason = processed.reason
+          if (processed.bills.length) {
+            progressStatus = 'success'
+            if (!processed.reviewCount) progressReason = undefined
           }
-
-          let pdfText: string | null = null
-          let matchedPdfBuf: Buffer | null = null
-          let lastPdfError: string | null = null
-          for (const pdfBuf of pdfBuffers) {
-            try {
-              pdfText = await extractPdfText(pdfBuf, getBankPdfPassword(bank))
-              if (pdfText) {
-                matchedPdfBuf = pdfBuf
-                break
-              }
-            } catch (e) {
-              lastPdfError = (e as Error).message
-              logger.warn({ bank: bank.name, error: lastPdfError }, 'PDF extraction failed')
-            }
-          }
-
-          if (!pdfText) {
-            const isPasswordError = lastPdfError?.includes('密碼')
-            const reason = isPasswordError
-              ? 'PDF 密碼錯誤，請至銀行管理更新密碼'
-              : `PDF 文字擷取失敗${lastPdfError ? `（${lastPdfError}）` : ''}`
-            recordError(isPasswordError ? 'pdf_password' : 'pdf_extract', reason)
-            continue
-          }
-
-          const outcome = await parseBill(pdfText, bank, { allowLlm: true })
-          for (const attempt of outcome.attempts) {
-            logger.debug({ bank: bank.name, attempt }, 'Parse attempt failed')
-          }
-          if (!outcome.bill) {
-            const reason = outcome.attempts.at(-1)?.error ?? '無法解析帳單'
-            recordError('parse_failed', reason)
-            continue
-          }
-          const parsed = outcome.bill
-          const source = outcome.source
-
-          const sanityErr = sanityCheck(parsed)
-          if (sanityErr) {
-            logger.warn({ bank: bank.name, source, parsed, error: sanityErr }, 'Parsed bill failed sanity check')
-            const reason = `解析結果異常（${sanityErr}），請手動確認`
-            recordError('sanity_check', reason)
-          }
-
-          const existing = await prisma.bill.findUnique({
-            where: {
-              bankId_billingPeriod: {
-                bankId: bank.id,
-                billingPeriod: parsed.billingPeriod,
-              },
-            },
-          })
-          if (existing) {
-            progressReason = '已存在相同帳單'
-            continue
-          }
-
-          if (await duplicateBillExists(bank.id, parsed.amount, parsed.dueDate)) {
-            progressReason = '已存在同金額同到期日帳單'
-            continue
-          }
-
-          let pdfPath: string | undefined
-          if (matchedPdfBuf) {
-            const filename = `${bank.id}_${msgId.replace(/[^A-Za-z0-9_-]/g, '')}.pdf`
-            await fs.mkdir(PDF_DIR, { recursive: true })
-            const filePath = path.join(PDF_DIR, filename)
-            await fs.writeFile(filePath, matchedPdfBuf)
-            pdfPath = `pdfs/${filename}`
-            logger.info({ pdfPath }, 'PDF saved')
-          }
-
-          const bill = await prisma.bill.create({
-            data: {
-              bankId: bank.id,
-              billingPeriod: parsed.billingPeriod,
-              amount: parsed.amount,
-              minimumPayment: parsed.minimumPayment,
-              dueDate: parsed.dueDate,
-              status: parsed.amount <= 0 ? BillStatus.NO_PAYMENT : BillStatus.PENDING,
-              parseSource: source,
-              sourceEmailId: msgId,
-              rawEmailSnippet: pdfText.substring(0, 500),
-              pdfPath,
-            },
-          })
-
-          logger.info({ bank: bank.name, amount: parsed.amount, dueDate: parsed.dueDate }, 'New bill created')
-          result.newBills.push({ bill, bank, warning: sanityErr ?? undefined })
-          if (!sanityErr) progressStatus = 'success'
+          for (const issue of processed.issues) recordError(issue.stage, issue.reason)
+          if (processed.complete && session.mailboxKey) await markEmailComplete(bank.id, session.mailboxKey, msgId)
         } catch (e) {
           const msg = (e as Error).message ?? String(e)
           logger.error({ msgId, error: msg }, 'Failed to process email')

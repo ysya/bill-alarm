@@ -110,7 +110,7 @@ async function handleEdit() {
     >
       <DialogHeader>
         <DialogTitle>編輯 {{ editingBank?.name }}</DialogTitle>
-        <DialogDescription>調整 email 篩選規則和 PDF 密碼。只要 email 的寄件者與主旨都包含這兩個字串就會被掃描解析。</DialogDescription>
+        <DialogDescription>掃描會核對寄件地址，並檢查主旨是否包含指定文字。</DialogDescription>
       </DialogHeader>
       <form
         class="space-y-4 py-2"
@@ -118,7 +118,7 @@ async function handleEdit() {
       >
         <div class="space-y-2">
           <div class="flex items-center justify-between">
-            <Label for="eSender">寄件者包含</Label>
+            <Label for="eSender">寄件地址、網域或關鍵字</Label>
             <Button
               v-if="editingPreset && editingPreset.emailSender !== editForm.emailSenderPattern"
               type="button"

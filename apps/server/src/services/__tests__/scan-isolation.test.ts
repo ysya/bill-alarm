@@ -103,6 +103,7 @@ function fakeEmail(id: string, from: string, subject: string, pdfText: string): 
     id,
     subject,
     from,
+    fromAddress: from.match(/<([^>]+)>$/)?.[1] ?? from,
     date: new Date(),
     text: '',
     html: '',
@@ -184,7 +185,7 @@ describe('scan isolation (MT carry-forward): a real scan for userA touches only 
 
     // --- (a) scanAndProcessEmails(userA) only ever touches userA's bank/mailbox ---
     expect(searchA).toHaveBeenCalledTimes(1)
-    expect(searchA.mock.calls[0][0].senders).toEqual([bankA.emailSenderPattern])
+    expect(searchA.mock.calls[0][0].banks).toEqual([{ from: bankA.emailSenderPattern, subject: bankA.emailSubjectPattern }])
     expect(providerB.withSession).not.toHaveBeenCalled()
     expect(searchB).not.toHaveBeenCalled()
     expect(fetchB).not.toHaveBeenCalled()
@@ -345,7 +346,7 @@ describe('single-message recovery', () => {
     expect(await prisma.scanLog.findUnique({ where: { id: recovered.scanLogId } })).toMatchObject({ userId: owner.id, trigger: 'retry', newBillsCount: 1 })
 
     const repeated = await app.request(retryUrl, { method: 'POST', headers: ownerCookie })
-    expect(await repeated.json()).toMatchObject({ newBills: 0, errors: [], skipReason: '此信件已建立過帳單' })
+    expect(await repeated.json()).toMatchObject({ newBills: 0, errors: [], skipReason: '此信件已處理過' })
     expect(mailbox.fetchFn).toHaveBeenCalledTimes(1)
     expect(mailbox.searchFn).toHaveBeenCalledTimes(1)
     expect(await prisma.bill.count({ where: { bankId: bank.id } })).toBe(1)

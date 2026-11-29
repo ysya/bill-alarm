@@ -36,10 +36,12 @@ const PDF_PASSWORD = 'FixturePass123'
  * tenant-isolation sweep) 404s either way and proves nothing about the gate
  * (MT4 carry-forward gap).
  */
-async function buildEncryptedPdfFixture(password: string): Promise<Buffer> {
+async function buildEncryptedPdfFixture(password: string, lines: string[] = []): Promise<Buffer> {
   const mupdf = await import('mupdf')
   const doc = new mupdf.PDFDocument()
-  doc.insertPage(-1, doc.addPage([0, 0, 200, 200], 0, {}, ''))
+  const font = doc.addSimpleFont(new mupdf.Font('Helvetica'))
+  const contents = ['BT /F1 12 Tf 18 TL 12 180 Td', ...lines.map(line => `(${line}) Tj T*`), 'ET'].join('\n')
+  doc.insertPage(-1, doc.addPage([0, 0, 200, 200], 0, { Font: { F1: font } }, contents))
   const buf = doc.saveToBuffer(`encrypt=aes-256,owner-password=${password},user-password=${password}`)
   return Buffer.from(buf.asUint8Array())
 }
@@ -112,6 +114,60 @@ describe('bills: GET /:id/pdf ownership gate (discriminating, real encrypted PDF
   })
 })
 
+it('reads only supported statement details from a historical encrypted PDF without an LLM or payment changes', async () => {
+  const owner = await prisma.user.findUniqueOrThrow({ where: { username: 'boss' } })
+  const bank = await prisma.bank.upsert({
+    where: { userId_code: { userId: owner.id, code: 'hsbc_tw' } },
+    update: { pdfPassword: PDF_PASSWORD },
+    create: {
+      name: 'Statement details fixture', code: 'hsbc_tw', emailSenderPattern: 'details@test', emailSubjectPattern: 'bill',
+      autoDebit: true, pdfPassword: PDF_PASSWORD, userId: owner.id,
+    },
+  })
+  fs.mkdirSync(PDF_DIR, { recursive: true })
+  const filename = `${bank.id}.pdf`
+  fs.writeFileSync(path.join(PDF_DIR, filename), await buildEncryptedPdfFixture(PDF_PASSWORD, [
+    '2026/04/15', '09.680%', '1,200', '1,200', '0', '450', '450', '45',
+  ]))
+  const bill = await prisma.bill.create({
+    data: {
+      bankId: bank.id, pdfPath: `pdfs/${filename}`, billingPeriod: '2026-03', dueDate: '2026-04-17', amount: 480,
+      minimumPayment: 47, parseSource: 'template', transferredAt: new Date(), transferredAmount: 480,
+    },
+  })
+  const previous = await prisma.bill.create({
+    data: { bankId: bank.id, billingPeriod: '2026-02', dueDate: '2026-03-17', amount: 1200 },
+  })
+  const url = `/api/bills/${bill.id}/statement-details`
+  expect((await app.request(url, { method: 'POST', headers: { Cookie: kid } })).status).toBe(404)
+  expect((await prisma.bill.findUniqueOrThrow({ where: { id: bill.id } })).paymentsReceived).toBeNull()
+  const llm = await import('@/services/llm-parser.js')
+  const provider = vi.spyOn(llm, 'getLlmProvider')
+  const parse = vi.spyOn(llm, 'parseBillWithLLM')
+  try {
+    let firstReadAt: Date | undefined
+    for (let i = 0; i < 2; i++) {
+      const res = await app.request(url, { method: 'POST', headers: { Cookie: boss } })
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ previousAmountDue: 1200, paymentsReceived: 1200, newCharges: 450 })
+      const { updatedAt } = await prisma.bill.findUniqueOrThrow({ where: { id: bill.id } })
+      if (firstReadAt) expect(updatedAt).toEqual(firstReadAt)
+      firstReadAt = updatedAt
+    }
+    const detail = await app.request(`/api/bills/${bill.id}`, { headers: { Cookie: boss } })
+    expect(await detail.json()).toMatchObject({
+      canReadStatementDetails: true, amount: 480, minimumPayment: 47, dueDate: '2026-04-17', billingPeriod: '2026-03',
+      status: 'pending', paidAt: null, parseSource: 'template', transferredAmount: 480,
+      previousAmountDue: 1200, paymentsReceived: 1200, newCharges: 450, revolvingInterest: null, lateFees: null,
+    })
+    expect((await prisma.bill.findUniqueOrThrow({ where: { id: previous.id } })).status).toBe('pending')
+    expect(provider).not.toHaveBeenCalled()
+    expect(parse).not.toHaveBeenCalled()
+  } finally {
+    vi.restoreAllMocks()
+  }
+})
+
 it('preserves actual funding when re-parsing a bill changes the amount owed', async () => {
   const user = await prisma.user.findUniqueOrThrow({ where: { username: 'boss' } })
   const bank = await prisma.bank.create({
@@ -141,6 +197,16 @@ it('preserves actual funding when re-parsing a bill changes the amount owed', as
     expect(updated).toMatchObject({ amount: 5200, transferredAmount: 4200 })
     expect(fundingRemaining(updated)).toBe(1000)
     expect(isAwaitingDebit(updated)).toBe(false)
+
+    // A user can edit the bill while the provider processes the original text.
+    vi.mocked(llm.getLlmProvider).mockResolvedValueOnce(llm.LlmProvider.Gemini)
+    vi.mocked(llm.parseBillWithLLM).mockImplementationOnce(async () => {
+      await prisma.bill.update({ where: { id: bill.id }, data: { amount: 5700 } })
+      return { amount: 5100, dueDate: bill.dueDate, billingPeriod: bill.billingPeriod }
+    })
+    const stale = await app.request(`/api/bills/${bill.id}/reparse`, { method: 'POST', headers: { Cookie: boss } })
+    expect(stale.status).toBe(409)
+    expect((await prisma.bill.findUniqueOrThrow({ where: { id: bill.id } })).amount).toBe(5700)
   } finally {
     vi.restoreAllMocks()
   }

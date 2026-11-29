@@ -9,6 +9,7 @@ async function parsePdf(buffer: Buffer, password?: string): Promise<string> {
       throw new Error('PDF 密碼錯誤或未提供密碼')
     }
   }
+  if (doc.countPages() === 0) throw new Error('PDF 沒有頁面')
   const pages: string[] = []
   for (let i = 0; i < doc.countPages(); i++) {
     const page = doc.loadPage(i)
@@ -55,19 +56,19 @@ export async function decryptPdf(pdfBuffer: Buffer, password?: string): Promise<
 /**
  * Extract PDF files from a ZIP buffer.
  */
-export async function extractPdfsFromZip(zipBuffer: Buffer): Promise<Array<{ filename: string; data: Buffer }>> {
-  // Use Node.js built-in ZIP handling via dynamic import of a lightweight approach
-  // For simplicity, we'll try to use the AdmZip pattern
+export async function extractPdfsFromZip(zipBuffer: Buffer, onEntryError?: () => void): Promise<Array<{ filename: string; data: Buffer }>> {
   const { default: AdmZip } = await import('adm-zip')
   const zip = new AdmZip(zipBuffer)
   const pdfs: Array<{ filename: string; data: Buffer }> = []
 
   for (const entry of zip.getEntries()) {
-    if (entry.entryName.endsWith('.pdf') && !entry.isDirectory) {
-      pdfs.push({
-        filename: entry.entryName,
-        data: entry.getData(),
-      })
+    if (/\.pdf$/i.test(entry.entryName) && !entry.isDirectory) {
+      try {
+        pdfs.push({ filename: entry.entryName, data: entry.getData() })
+      } catch (error) {
+        if (!onEntryError) throw error
+        onEntryError()
+      }
     }
   }
 
@@ -80,18 +81,19 @@ export async function extractPdfsFromZip(zipBuffer: Buffer): Promise<Array<{ fil
  */
 export async function getPdfBuffers(
   attachments: Attachment[],
+  onZipError?: () => void,
 ): Promise<Buffer[]> {
   const pdfs: Buffer[] = []
 
   for (const att of attachments) {
-    if (att.contentType === 'application/pdf' || att.filename.endsWith('.pdf')) {
+    if (att.contentType === 'application/pdf' || /\.pdf$/i.test(att.filename)) {
       pdfs.push(att.data)
-    } else if (att.contentType === 'application/zip' || att.filename.endsWith('.zip')) {
+    } else if (att.contentType === 'application/zip' || /\.zip$/i.test(att.filename)) {
       try {
-        const extracted = await extractPdfsFromZip(att.data)
+        const extracted = await extractPdfsFromZip(att.data, onZipError)
         pdfs.push(...extracted.map((e) => e.data))
       } catch {
-        // ZIP extraction failed, skip
+        onZipError?.()
       }
     }
   }

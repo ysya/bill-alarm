@@ -23,9 +23,9 @@ export function useSettingsApi() {
     getOnboardingStatus: () => get<OnboardingStatusDTO>('/onboarding-status'),
 
     // Email scan
-    triggerScan: () => post<{ scanLogId?: string, scanned: number, newBills: number, errors: ScanError[] }>('/email/scan'),
+    triggerScan: () => post<{ scanLogId?: string, scanned: number, newBills: number, reviewCount: number, errors: ScanError[] }>('/email/scan'),
     retryScanError: (id: string, index: number) =>
-      post<{ scanLogId: string, newBills: number, skipReason?: string, errors: ScanError[] }>(`/scan-logs/${id}/errors/${index}/retry`),
+      post<{ scanLogId: string, newBills: number, reviewCount: number, skipReason?: string, errors: ScanError[] }>(`/scan-logs/${id}/errors/${index}/retry`),
 
     listScanLogs: (limit = 20) =>
       get<{ logs: ScanLogDTO[] }>(`/scan-logs?limit=${limit}`),

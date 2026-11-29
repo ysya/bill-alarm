@@ -84,15 +84,10 @@ describe('per-user mailbox', () => {
   })
 })
 
-// GmailImapProvider.search() must dispatch on host: Gmail servers get the gmailraw
-// (X-GM-RAW) extension query built from structured criteria; any other IMAP host
-// (e.g. self-hosted, Fastmail, Outlook) gets a standard imapflow SearchObject —
-// the Gmail-only string syntax silently failed there before this refactor.
 describe('GmailImapProvider.search: structured criteria dispatch by host', () => {
   const criteria: SearchCriteria = {
-    senders: ['hsbc@bank.com', 'esunbank@esunbank.com.tw'],
+    banks: [{ from: 'hsbc@bank.com', subject: '帳單' }, { from: 'esunbank@esunbank.com.tw', subject: '明細' }],
     sinceDays: 45,
-    hasAttachment: true,
   }
 
   beforeEach(async () => {
@@ -101,38 +96,17 @@ describe('GmailImapProvider.search: structured criteria dispatch by host', () =>
     await deleteSetting('scan_gmail_query_extra')
   })
 
-  it('gmail host (imap.gmail.com): builds a gmailraw string with OR-joined senders, newer_than and has:attachment', async () => {
+  it('searches Gmail with paired sender and subject filters, including mail without attachments', async () => {
     const provider = new GmailImapProvider({ host: 'imap.gmail.com', port: 993, user: 'me@gmail.com', password: 'pw' })
     await provider.withSession((session) => session.search(criteria))
-
-    expect(searchMock).toHaveBeenCalledTimes(1)
-    const [query, opts] = searchMock.mock.calls[0]
-    expect(opts).toEqual({ uid: true })
-    expect(query).not.toHaveProperty('or')
-    expect(query).not.toHaveProperty('since')
-    expect(typeof query.gmailraw).toBe('string')
-    expect(query.gmailraw).toContain('from:(hsbc@bank.com) OR from:(esunbank@esunbank.com.tw)')
-    expect(query.gmailraw).toContain('newer_than:45d')
-    expect(query.gmailraw).toContain('has:attachment')
+    expect(searchMock).toHaveBeenCalledWith({ since: expect.any(Date), or: criteria.banks }, { uid: true })
   })
 
-  it('gmail host appends SCAN_GMAIL_QUERY_EXTRA when set', async () => {
+  it('combines the configured Gmail search with the same per-bank filters', async () => {
     await setSetting('scan_gmail_query_extra', '-in:spam -in:trash')
-    const provider = new GmailImapProvider({ host: 'imap.gmail.com', port: 993, user: 'me@gmail.com', password: 'pw' })
-    await provider.withSession((session) => session.search(criteria))
-
-    const [query] = searchMock.mock.calls[0]
-    expect(query.gmailraw.endsWith('-in:spam -in:trash')).toBe(true)
-  })
-
-  it('*.gmail.com subdomain host is also treated as gmail', async () => {
     const provider = new GmailImapProvider({ host: 'imap.mail.gmail.com', port: 993, user: 'me@gmail.com', password: 'pw' })
     await provider.withSession((session) => session.search(criteria))
-
-    const [query] = searchMock.mock.calls[0]
-    expect(typeof query.gmailraw).toBe('string')
-    expect(query.gmailraw).toContain('from:(hsbc@bank.com) OR from:(esunbank@esunbank.com.tw)')
-    expect(query.gmailraw).toContain('newer_than:45d')
+    expect(searchMock).toHaveBeenCalledWith({ since: expect.any(Date), or: criteria.banks, gmailraw: '-in:spam -in:trash' }, { uid: true })
   })
 
   it('non-gmail host (imap.fastmail.com): builds a structured query with since + or-from, no gmailraw string', async () => {
@@ -146,14 +120,14 @@ describe('GmailImapProvider.search: structured criteria dispatch by host', () =>
     expect(query.since).toBeInstanceOf(Date)
     const expectedSinceMs = before - 45 * 24 * 60 * 60 * 1000
     expect(Math.abs(query.since.getTime() - expectedSinceMs)).toBeLessThan(5000)
-    expect(query.or).toEqual([{ from: 'hsbc@bank.com' }, { from: 'esunbank@esunbank.com.tw' }])
+    expect(query.or).toEqual(criteria.banks)
     // hasAttachment has no standard IMAP criterion — must not leak into the query object
     expect(query).not.toHaveProperty('hasAttachment')
   })
 
   it('non-gmail host with a single sender uses `from` directly instead of a 1-element `or`', async () => {
     const provider = new GmailImapProvider({ host: 'imap.fastmail.com', port: 993, user: 'me@fastmail.com', password: 'pw' })
-    await provider.withSession((session) => session.search({ senders: ['only@bank.com'], sinceDays: 30, hasAttachment: true }))
+    await provider.withSession((session) => session.search({ banks: [{ from: 'only@bank.com', subject: '帳單' }], sinceDays: 30 }))
 
     const [query] = searchMock.mock.calls[0]
     expect(query.from).toBe('only@bank.com')
@@ -170,7 +144,7 @@ describe('GmailImapProvider.search: structured criteria dispatch by host', () =>
     // Not just "extra text is absent" — confirm the query is still correctly built,
     // i.e. this isn't vacuously true from an empty/broken query object.
     expect(query.since).toBeInstanceOf(Date)
-    expect(query.or).toEqual([{ from: 'hsbc@bank.com' }, { from: 'esunbank@esunbank.com.tw' }])
+    expect(query.or).toEqual(criteria.banks)
   })
 
   it('gmail host session exposes searchRaw using the raw gmailraw extension (debug escape hatch)', async () => {
@@ -193,7 +167,7 @@ describe('GmailImapProvider.search: structured criteria dispatch by host', () =>
 
 describe('Gmail archived mail', () => {
   const config = { host: 'imap.gmail.com', port: 993, user: 'me@gmail.com', password: 'pw' }
-  const criteria: SearchCriteria = { senders: ['cards@estatements.hsbc.com.tw'], sinceDays: 30, hasAttachment: true }
+  const criteria: SearchCriteria = { banks: [{ from: 'cards@estatements.hsbc.com.tw', subject: 'statement' }], sinceDays: 30 }
   const source = Buffer.from('From: cards@estatements.hsbc.com.tw\r\nSubject: October statement\r\n\r\nArchived bill')
 
   beforeEach(() => {
@@ -249,22 +223,6 @@ describe('Gmail archived mail', () => {
     expect(email?.id).toBe('gmail-all:7')
     expect(email?.subject).toBe('October statement')
     expect(mailboxLockMock.mock.calls.map(([path]) => path)).toEqual(['[Gmail]/所有郵件', '[Gmail]/所有郵件'])
-  })
-
-  it('does not confuse an All Mail UID with an old INBOX bill having the same UID', async () => {
-    const { emailAlreadyProcessed, duplicateBillExists } = await import('../email-parser.js')
-    const user = await prisma.user.create({ data: { username: 'archive-owner', passwordHash: 'x:y' } })
-    const bank = await prisma.bank.create({
-      data: { name: 'HSBC', emailSenderPattern: criteria.senders[0], emailSubjectPattern: 'statement', userId: user.id },
-    })
-    await prisma.bill.create({
-      data: { bankId: bank.id, billingPeriod: '2026-09', amount: 1604, dueDate: '2026-09-21', sourceEmailId: '7' },
-    })
-
-    const refs = await new GmailImapProvider(config).withSession((session) => session.search(criteria))
-    expect(await emailAlreadyProcessed(refs[0].id, user.id)).toBe(false)
-    // Existing statement-level dedup still protects bills re-found in All Mail.
-    expect(await duplicateBillExists(bank.id, 1604, '2026-09-21')).toBe(true)
   })
 
   it('keeps legacy unprefixed Gmail lookups in INBOX', async () => {

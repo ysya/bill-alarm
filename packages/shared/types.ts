@@ -5,7 +5,32 @@ export enum BillStatus {
   NO_PAYMENT = 'no_payment',
 }
 
-export interface ParsedBill {
+export const statementDetailKeys = [
+  'previousAmountDue', 'paymentsReceived', 'paymentsAndAdjustments', 'newCharges', 'revolvingInterest', 'lateFees',
+] as const
+
+export type StatementDetailKey = typeof statementDetailKeys[number]
+export type StatementDetails = Partial<Record<StatementDetailKey, number | null>>
+export const STATEMENT_DETAIL_LABELS: Record<StatementDetailKey, string> = {
+  previousAmountDue: '上期應繳金額',
+  paymentsReceived: '已繳款',
+  paymentsAndAdjustments: '已繳款（含回饋與調整）',
+  newCharges: '本期新增款項',
+  revolvingInterest: '循環利息',
+  lateFees: '違約金',
+}
+
+/** Pick only amounts explicitly read from the statement, including zero and credits. */
+export function statementDetailsFrom(source: StatementDetails | null | undefined): Partial<Record<StatementDetailKey, number>> {
+  const details: Partial<Record<StatementDetailKey, number>> = {}
+  for (const key of statementDetailKeys) {
+    const amount = source?.[key]
+    if (amount != null && Number.isInteger(amount) && amount >= -2147483648 && amount <= 2147483647) details[key] = amount
+  }
+  return details
+}
+
+export interface ParsedBill extends StatementDetails {
   amount: number
   minimumPayment?: number
   dueDate: string // 'YYYY-MM-DD'
@@ -17,7 +42,7 @@ export interface ParsedBill {
  * 欄位）；PATCH /bills/:id、/pay、/unpay、/reparse 回傳的是未 include 關聯的原始 row，
  * 故 bank 為 undefined —— 標成 optional 以反映實際回應。
  */
-export interface BillDTO {
+export interface BillDTO extends StatementDetails {
   id: string
   bank?: { id: string, name: string, code: string | null, autoDebit: boolean, isActive: boolean, bankAccountId: string | null }
   amount: number
@@ -31,9 +56,8 @@ export interface BillDTO {
   transferredAmount?: number | null
   transferredAccountId?: string | null
   paidByAutoDebit?: boolean
-  // 'generic': legacy rows only — the generic fallback parser was removed in 0.4;
-  // new bills only ever write 'template' | 'hardcoded' | 'llm'.
-  parseSource?: 'template' | 'hardcoded' | 'generic' | 'llm' | null
+  // The generic fallback was removed in 0.4. Earlier rows can still have that source.
+  parseSource?: 'template' | 'hardcoded' | 'generic' | 'llm' | 'body' | 'manual' | null
 }
 
 /** GET /bills 分頁列表回應 */
@@ -46,6 +70,7 @@ export interface BillListResponse {
 
 /** API 回傳的帳單詳情 */
 export interface BillDetailDTO extends BillDTO {
+  canReadStatementDetails?: boolean
   rawEmailSnippet?: string
   notifications?: NotificationDTO[]
   createdAt?: string
@@ -61,6 +86,7 @@ export interface NotificationDTO {
 
 /** Dashboard 摘要 */
 export interface BillSummaryDTO {
+  pendingImportCount: number
   totalPending: number
   totalTransferred: number
   totalToFund: number

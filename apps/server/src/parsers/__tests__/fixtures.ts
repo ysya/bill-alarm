@@ -14,9 +14,11 @@
 // wrong table field is captured); the yuanta negative-amount note was a
 // stale comment only (code already preserved sign — no behavior change).
 
+import type { StatementDetails } from '@bill-alarm/shared/types'
+
 export interface ParserFixture {
   text: string
-  expected: {
+  expected: StatementDetails & {
     amount: number
     dueDate: string
     minimumPayment?: number
@@ -41,7 +43,7 @@ export const FIXTURES: Record<string, ParserFixture> = {
       '6,999 元',
       '115/04/13',
     ].join('\n'),
-    expected: { amount: 69988, dueDate: '2026-04-13', minimumPayment: 6999, billingPeriod: '2026-02' },
+    expected: { newCharges: 64988, amount: 69988, dueDate: '2026-04-13', minimumPayment: 6999, billingPeriod: '2026-02' },
   },
 
   // 元大: single header+values pair. amount = 3rd value (本期應繳總額),
@@ -51,9 +53,9 @@ export const FIXTURES: Record<string, ParserFixture> = {
     text: [
       '115年02月信用卡消費明細表',
       '前期帳單總額 已繳款(含回饋/調整) 本期應繳總額 本期最低應繳金額 繳款截止日',
-      '0 0 45,000 4,500 115/03/26',
+      '7,200 5,100 45,000 4,500 115/03/26',
     ].join('\n'),
-    expected: { amount: 45000, dueDate: '2026-03-26', minimumPayment: 4500, billingPeriod: '2026-02' },
+    expected: { previousAmountDue: 7200, paymentsAndAdjustments: 5100, amount: 45000, dueDate: '2026-03-26', minimumPayment: 4500, billingPeriod: '2026-02' },
   },
 
   // 中國信託: 表頭 block. 帳期(115/03) then 截止日(115/04/08) then
@@ -90,9 +92,12 @@ export const FIXTURES: Record<string, ParserFixture> = {
     text: [
       '2026年3月 信用卡電子帳單',
       '您的繳款截止日2026/04/08',
-      '臺幣 0 0 12,340 0 0 12,340 1,234',
+      '臺幣 6,500 5,900 11,420 20 300 12,340 1,234',
     ].join('\n'),
-    expected: { amount: 12340, dueDate: '2026-04-08', minimumPayment: 1234, billingPeriod: '2026-03' },
+    expected: {
+      previousAmountDue: 6500, paymentsReceived: 5900, newCharges: 11420, revolvingInterest: 20, lateFees: 300,
+      amount: 12340, dueDate: '2026-04-08', minimumPayment: 1234, billingPeriod: '2026-03',
+    },
   },
 
   // 聯邦: title line ends 「消費帳單：」; next line is「應繳總金額 最低應繳金額」;
@@ -130,13 +135,16 @@ export const FIXTURES: Record<string, ParserFixture> = {
     text: [
       '2026/04/15',
       '09.680%',
-      '0',
-      '0',
-      '0',
-      '33,000',
+      '9,000',
+      '8,000',
+      '1,000',
+      '32,000',
       '33,000',
       '3,300',
     ].join('\n'),
-    expected: { amount: 33000, dueDate: '2026-04-15', minimumPayment: 3300, billingPeriod: '2026-04' },
+    expected: {
+      previousAmountDue: 9000, paymentsReceived: 8000, newCharges: 32000,
+      amount: 33000, dueDate: '2026-04-15', minimumPayment: 3300, billingPeriod: '2026-04',
+    },
   },
 }

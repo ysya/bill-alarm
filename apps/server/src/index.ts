@@ -10,6 +10,7 @@ import { pinoLogger } from 'hono-pino'
 import bankRoutes from './routes/banks.js'
 import bankAccountRoutes from './routes/bank-accounts.js'
 import billRoutes from './routes/bills.js'
+import billImportRoutes from './routes/bill-imports.js'
 import notificationPrefsRoutes from './routes/notification-prefs.js'
 import scanRoutes from './routes/scan.js'
 import parserLabRoutes from './routes/parser-lab.js'
@@ -100,6 +101,7 @@ app.route('/api/users', userRoutes)
 app.route('/api/banks', bankRoutes)
 app.route('/api/bank-accounts', bankAccountRoutes)
 app.route('/api/bills', billRoutes)
+app.route('/api/bill-imports', billImportRoutes)
 app.route('/api/notification-prefs', notificationPrefsRoutes)
 app.route('/api', scanRoutes)
 app.route('/api', parserLabRoutes)

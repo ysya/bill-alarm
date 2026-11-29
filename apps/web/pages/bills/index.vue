@@ -2,7 +2,7 @@
   <div class="space-y-6">
     <!-- Page Header -->
     <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-      <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-center gap-3">
         <h2 class="text-2xl font-bold tracking-tight">
           帳單管理
         </h2>
@@ -31,6 +31,13 @@
           <template v-else>
             掃描信件
           </template>
+        </Button>
+        <Button
+          as-child
+          variant="outline"
+          size="sm"
+        >
+          <NuxtLink to="/bills/import"><Upload class="mr-2 size-4" />匯入帳單</NuxtLink>
         </Button>
       </div>
     </div>
@@ -177,10 +184,13 @@
                 還沒有帳單
               </h4>
               <p class="text-sm text-muted-foreground">
-                先到<NuxtLink
+                可以直接<NuxtLink
+                  to="/bills/import"
+                  class="underline underline-offset-4"
+                >上傳帳單 PDF</NuxtLink>，或到<NuxtLink
                   to="/settings#data-source"
                   class="underline underline-offset-4"
-                >設定</NuxtLink>完成信箱授權，帳單會自動掃進來。
+                >設定</NuxtLink>連接信箱，自動掃描帳單。
               </p>
             </template>
             <template v-else-if="activeTab === 'unpaid' && activeView === 'all'">
@@ -330,6 +340,7 @@ import {
   ChevronRight,
   Inbox,
   RefreshCw,
+  Upload,
 } from 'lucide-vue-next'
 import { BillStatus, fundingRemaining, isAwaitingDebit } from '@bill-alarm/shared/types'
 import type { BillDTO } from '@bill-alarm/shared/types'

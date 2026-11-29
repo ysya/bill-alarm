@@ -6,6 +6,7 @@ vi.mock('@/services/llm-parser.js', () => ({
   parseBillWithLLM: vi.fn(async () => null),
 }))
 
+import { FIXTURES } from '@/parsers/__tests__/fixtures.js'
 import { parseBill } from '@/services/bill-parser.js'
 import { getLlmProvider, parseBillWithLLM } from '@/services/llm-parser.js'
 
@@ -28,6 +29,18 @@ describe('parseBill chain', () => {
     const r = await parseBill(ESUN_TEXT, { code: 'esun', name: '玉山', parserConfig: config }, { allowLlm: false })
     expect(r.source).toBe('template')
     expect(r.bill?.dueDate).toBe('2026-04-13')
+  })
+
+  it('keeps template summary values and enriches only documented fields from the same PDF', async () => {
+    const parserConfig = JSON.stringify({
+      amount: { keyword: '金額', type: 'amount' },
+      dueDate: { keyword: '繳款截止日', type: 'adDate' },
+    })
+    const text = `金額 4333\n${FIXTURES.sinopac.text}`
+    const result = await parseBill(text, { code: 'sinopac', name: '永豐', parserConfig }, { allowLlm: false })
+    expect(result.source).toBe('template')
+    expect(result.bill).toMatchObject({ amount: 4333, paymentsReceived: 5900, lateFees: 300 })
+    expect(parseBillWithLLM).not.toHaveBeenCalled()
   })
 
   it('falls through invalid template JSON to hardcoded, recording the attempt', async () => {

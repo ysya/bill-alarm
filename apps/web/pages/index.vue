@@ -47,6 +47,14 @@
       <h3 class="text-lg font-semibold">
         帳單待辦
       </h3>
+      <NuxtLink
+        v-if="summary?.pendingImportCount"
+        to="/bills/import"
+        class="flex items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3 text-sm font-medium hover:border-primary/50"
+      >
+        {{ summary.pendingImportCount }} 筆帳單待補件或確認
+        <ChevronRight class="size-4" />
+      </NuxtLink>
 
       <!-- Loading -->
       <div
@@ -83,17 +91,20 @@
 
       <!-- 未授權信箱：中性引導，不慶祝 -->
       <Card
-        v-else-if="!emailConfigured && summary.pendingCount === 0"
+        v-else-if="!emailConfigured && summary.pendingCount === 0 && !summary.pendingImportCount"
         class="py-8"
       >
         <CardContent class="text-center text-sm text-muted-foreground">
-          連接信箱並啟用銀行後，帳單會自動出現在這裡。
+          啟用發卡銀行後，可連接信箱掃描帳單，或<NuxtLink
+            to="/bills/import"
+            class="underline"
+          >自行匯入 PDF</NuxtLink>。
         </CardContent>
       </Card>
 
       <!-- 真正零未繳 -->
       <Card
-        v-else-if="summary.pendingCount === 0"
+        v-else-if="summary.pendingCount === 0 && !summary.pendingImportCount"
         class="flex flex-col items-center justify-center py-10"
       >
         <CardContent class="flex flex-col items-center text-center">

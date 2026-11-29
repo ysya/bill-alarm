@@ -19,34 +19,34 @@ async function logNotification(
 }
 
 export async function processNewBill(bill: Bill, bank: Bank, warning?: string): Promise<void> {
-  logger.info({ bank: bank.name, amount: bill.amount }, 'Processing new bill notifications')
+  logger.info('Processing new bill notifications')
 
   if (bill.status === BillStatus.NO_PAYMENT) {
-    logger.info({ bank: bank.name, amount: bill.amount }, 'Bill has no payment required — skipping notifications')
+    logger.info('Bill has no payment required — skipping notifications')
     return
   }
 
   if (bank.autoDebit) {
-    logger.info({ bank: bank.name }, 'Auto-debit bank — skipping new bill notifications')
+    logger.info('Auto-debit bank — skipping new bill notifications')
     return
   }
 
   // Owner deactivated between scan start and now: skip (matches reminder/overdue processors)
   const owner = await prisma.user.findUnique({ where: { id: bank.userId }, select: { deletedAt: true } })
   if (owner?.deletedAt) {
-    logger.info({ bank: bank.name }, 'Owner deactivated — skipping new bill notification')
+    logger.info('Owner deactivated — skipping new bill notification')
     return
   }
 
   const prefs = await getEffectivePrefs(bank.userId)
   if (!prefs.notifyNewBill) {
-    logger.info({ bank: bank.name }, 'Owner disabled new-bill notifications — skipping')
+    logger.info('Owner disabled new-bill notifications — skipping')
     return
   }
 
   const r = await sendNewBillAlert(bill, bank, warning)
   await logNotification(bill.id, 'telegram', '新帳單通知', r.ok, r.error)
-  logger.info({ bank: bank.name, ok: r.ok }, 'Telegram notification sent')
+  logger.info({ ok: r.ok }, 'Telegram notification sent')
 }
 
 /** Runs on a 15-minute tick. A user's reminders fire once per day per D-value,

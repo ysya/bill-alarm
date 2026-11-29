@@ -15,6 +15,7 @@ import { parseAmount, parseDate, extractBillingPeriod, deriveBillingPeriod } fro
  */
 export const yuantaParser: BillEmailParser = {
   bankCode: 'yuanta',
+  parseStatementDetails: extractStatementDetails,
 
   parse(text) {
     const amount = extractAmount(text)
@@ -22,12 +23,19 @@ export const yuantaParser: BillEmailParser = {
     if (amount == null || !dueDate) return null
 
     return {
+      ...extractStatementDetails(text),
       amount,
       minimumPayment: extractMinimumPayment(text),
       dueDate,
       billingPeriod: extractBillingPeriod(text) ?? deriveBillingPeriod(dueDate),
     }
   },
+}
+
+function extractStatementDetails(text: string) {
+  // Rewards and adjustments are included in this bank's payment column.
+  const row = text.match(/前期帳單總額\s+已繳款\(含回饋\/調整\)\s+本期應繳總額\s+本期最低應繳金額\s+繳款截止日\s+(-?\d[\d,]*)\s+(-?\d[\d,]*)\s+/)
+  return row ? { previousAmountDue: parseAmount(row[1]), paymentsAndAdjustments: parseAmount(row[2]) } : null
 }
 
 function extractAmount(text: string): number | null {

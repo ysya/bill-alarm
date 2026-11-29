@@ -11,9 +11,12 @@ export function useScanTrigger() {
       const result = await settingsApi.triggerScan()
       const errorCount = result.errors?.length ?? 0
       const firstReason = result.errors?.[0]?.reason
-      const summary = `掃描 ${result.scanned} 封郵件，發現 ${result.newBills} 筆新帳單${errorCount > 0 ? `，${errorCount} 個錯誤` : ''}。`
+      const review = result.reviewCount ? `，${result.reviewCount} 筆待補件或確認` : ''
+      const summary = `掃描 ${result.scanned} 封郵件，發現 ${result.newBills} 筆新帳單${review}${errorCount > 0 ? `，${errorCount} 個錯誤` : ''}。`
       const desc = errorCount > 0 && firstReason ? `${summary}\n首個錯誤：${firstReason}` : summary
-      const action = { label: '查看紀錄', onClick: () => navigateTo('/scan-logs') }
+      const action = result.reviewCount && !errorCount
+        ? { label: '查看待處理帳單', onClick: () => navigateTo('/bills/import') }
+        : { label: '查看紀錄', onClick: () => navigateTo('/scan-logs') }
       if (errorCount > 0) {
         toast.warning('郵件掃描完成（有錯誤）', { description: desc, action })
       }

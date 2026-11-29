@@ -39,9 +39,35 @@ model Bank {
   createdAt           DateTime     @default(now())
   updatedAt           DateTime     @updatedAt
   bills               Bill[]
+  billImports         BillImport[]
 
   @@unique([userId, code])
   @@map("banks")
+}
+
+model BillImport {
+  id            String   @id @default(uuid(7))
+  bankId        String
+  bank          Bank     @relation(fields: [bankId], references: [id], onDelete: Cascade)
+  sourceKey     String   // Hash of mailbox/message/part, or the uploaded PDF
+  sourceEmailId String?
+  kind          String
+  status        String   @default("pending")
+  version       Int      @default(1)
+  warning       String?
+  subject       String?
+  receivedAt    DateTime?
+  parsed        String?  // JSON of known statement fields
+  existing      String?  // JSON of the existing statement as reviewed
+  parseSource   String?
+  pdf           Bytes?   // Original bytes; cleared on confirmation or dismissal
+  pdfHash       String?
+  billId        String?  // Receipt survives bill deletion and prevents re-import
+  createdAt     DateTime @default(now())
+
+  @@unique([bankId, sourceKey])
+  @@index([status, bankId])
+  @@map("bill_imports")
 }
 
 model Bill {
@@ -51,9 +77,15 @@ model Bill {
   billingPeriod    String
   amount           Int
   minimumPayment   Int?
+  previousAmountDue Int?
+  paymentsReceived Int?
+  paymentsAndAdjustments Int?
+  newCharges       Int?
+  revolvingInterest Int?
+  lateFees         Int?
   dueDate          String            // calendar date, 'YYYY-MM-DD'
   status           String            @default("pending")
-  parseSource      String?           // 'template' | 'hardcoded' | 'llm' ('generic' exists on legacy rows)
+  parseSource      String?           // 'template' | 'hardcoded' | 'llm' | 'body' | 'manual' ('generic' on legacy rows)
   paidAt           DateTime?
   transferredAt    DateTime?
   transferredAmount Int?

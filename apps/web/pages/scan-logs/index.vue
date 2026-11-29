@@ -23,7 +23,10 @@ const progressPercent = computed(() =>
         掃描紀錄
       </h1>
       <p class="text-sm text-muted-foreground mt-1">
-        查看信箱掃描結果，處理失敗的信件。
+        查看信箱掃描結果，或前往<NuxtLink
+          to="/bills/import"
+          class="underline underline-offset-4"
+        >待處理帳單</NuxtLink>補件與確認。
       </p>
     </div>
 

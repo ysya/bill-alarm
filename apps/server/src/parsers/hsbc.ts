@@ -13,6 +13,7 @@ import { parseAmount, parseDate } from './utils.js'
  */
 export const hsbcTwParser: BillEmailParser = {
   bankCode: 'hsbc_tw',
+  parseStatementDetails: extractStatementDetails,
 
   parse(text) {
     const dueDate = extractDueDate(text)
@@ -22,12 +23,26 @@ export const hsbcTwParser: BillEmailParser = {
     if (amount == null) return null
 
     return {
+      ...extractStatementDetails(text),
       amount,
       minimumPayment: extractMinimumPayment(text, amount),
       dueDate,
       billingPeriod: dueDate.slice(0, 7),
     }
   },
+}
+
+function extractStatementDetails(text: string) {
+  // Labels are images. Require all six consecutive summary values directly after the rate.
+  const rate = text.indexOf('%')
+  if (rate < 0 || !/\d+\.\d+$/.test(text.slice(0, rate))) return null
+  const lines = text.slice(rate + 1).trimStart().split(/\r?\n/, 6).map(line => line.trim())
+  if (lines.length !== 6 || !lines.every(line => /^-?\d[\d,]*$/.test(line))) return null
+  return {
+    previousAmountDue: parseAmount(lines[0]),
+    paymentsReceived: parseAmount(lines[1]),
+    newCharges: parseAmount(lines[3]),
+  }
 }
 
 /** 第一個 YYYY/MM/DD（西元年格式） */

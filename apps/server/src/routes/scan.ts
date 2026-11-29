@@ -42,6 +42,7 @@ async function manualScan(c: Context, target?: RetryTarget) {
       scanLogId,
       scanned: result.scanned,
       newBills: result.newBills.length,
+      reviewCount: result.reviewCount ?? 0,
       errors: [...result.errors, ...notifyErrors].map(publicScanError),
       skipReason: result.skipReason,
     })

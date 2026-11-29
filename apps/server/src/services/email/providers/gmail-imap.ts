@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import { ImapFlow, type ImapFlowOptions, type MailboxLockObject, type SearchObject } from 'imapflow'
 import { simpleParser } from 'mailparser'
-import { logger } from '@/index.js'
 import { getSetting, KEYS } from '@/services/settings.js'
 import type {
   EmailProvider,
@@ -58,34 +57,19 @@ export class GmailImapProvider implements EmailProvider {
     }
   }
 
-  /** Gmail fast path: builds the `gmailraw` (X-GM-RAW) query string — same semantics
-   *  as before this refactor (OR'd senders, newer_than range, optional has:attachment,
-   *  plus the Gmail-only SCAN_GMAIL_QUERY_EXTRA setting appended at the end). */
   private async buildGmailSearch(criteria: SearchCriteria): Promise<SearchObject> {
-    const senderPatterns = criteria.senders.map((s) => `from:(${s})`).join(' OR ')
-    const attachmentClause = criteria.hasAttachment ? ' has:attachment' : ''
-    const extraQuery = (await getSetting(KEYS.SCAN_GMAIL_QUERY_EXTRA)) || ''
-    const query = `(${senderPatterns}) newer_than:${criteria.sinceDays}d${attachmentClause}${extraQuery ? ` ${extraQuery.trim()}` : ''}`
-    return { gmailraw: query }
+    // The structured IMAP clauses enforce the per-bank pairs. Only the optional
+    // operator setting needs Gmail's raw search language.
+    const query = this.buildImapSearch(criteria)
+    const extra = (await getSetting(KEYS.SCAN_GMAIL_QUERY_EXTRA))?.trim()
+    return extra ? { ...query, gmailraw: extra } : query
   }
 
-  /** Standard IMAP path (non-Gmail hosts): structured SearchObject. IMAP has no
-   *  HASATTACHMENT criterion, so `hasAttachment` is ignored here — the scan pipeline
-   *  already post-filters by PDF attachment presence. SCAN_GMAIL_QUERY_EXTRA is
-   *  Gmail-only syntax and is skipped (logged once so it's visible why). */
   private buildImapSearch(criteria: SearchCriteria): SearchObject {
-    const since = new Date(Date.now() - criteria.sinceDays * 24 * 60 * 60 * 1000)
-    const fromClauses = criteria.senders.map((sender) => ({ from: sender }))
-    logger.info(
-      { host: this.config.host },
-      'Non-Gmail IMAP host: SCAN_GMAIL_QUERY_EXTRA (Gmail-only) and hasAttachment (no standard IMAP criterion) are skipped',
-    )
-    if (fromClauses.length === 0) return { since }
-    if (fromClauses.length === 1) return { since, ...fromClauses[0] }
-    // imapflow's `or` takes an n-ary array (2+ SearchObjects, per its own type
-    // comment) and compiles it into the required binary IMAP OR tree internally —
-    // confirmed by reading node_modules/imapflow/lib/search-compiler.js.
-    return { since, or: fromClauses }
+    const since = new Date(Date.now() - criteria.sinceDays * 86_400_000)
+    return criteria.banks.length === 1
+      ? { since, ...criteria.banks[0] }
+      : { since, or: criteria.banks }
   }
 
   async withSession<T>(fn: (session: EmailSession) => Promise<T>): Promise<T> {
@@ -158,7 +142,8 @@ export class GmailImapProvider implements EmailProvider {
             id: ref.id,
             subject: parsed.subject ?? '',
             from: parsed.from?.text ?? '',
-            date: parsed.date ?? new Date(),
+            fromAddress: parsed.from?.value.length === 1 ? parsed.from.value[0].address ?? '' : '',
+            date: parsed.date ?? null,
             text,
             html,
             snippet: (text || html.replace(/<[^>]+>/g, ' ')).slice(0, 500),

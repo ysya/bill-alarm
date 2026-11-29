@@ -34,19 +34,19 @@ export async function parseBill(
   opts: { allowLlm: boolean },
 ): Promise<ParseOutcome> {
   const attempts: ParseAttempt[] = []
+  const hardcoded = getHardcodedParser(bank.code)
 
   if (bank.parserConfig) {
     try {
       const config = JSON.parse(bank.parserConfig) as TemplateParserConfig
       const bill = parseWithTemplate(text, config)
-      if (bill) return { bill, source: 'template', attempts }
+      if (bill) return { bill: { ...bill, ...hardcoded?.parseStatementDetails?.(text) }, source: 'template', attempts }
       attempts.push({ source: 'template', error: '模板規則無法匹配欄位' })
     } catch (e) {
       attempts.push({ source: 'template', error: `模板設定 JSON 無效: ${(e as Error).message}` })
     }
   }
 
-  const hardcoded = getHardcodedParser(bank.code)
   if (hardcoded) {
     const bill = hardcoded.parse(text)
     if (bill) return { bill, source: 'hardcoded', attempts }
@@ -60,7 +60,7 @@ export async function parseBill(
     }
     try {
       const bill = await parseBillWithLLM(text, bank.name)
-      if (bill) return { bill, source: 'llm', attempts }
+      if (bill) return { bill: { ...bill, ...hardcoded?.parseStatementDetails?.(text) }, source: 'llm', attempts }
       attempts.push({ source: 'llm', error: 'LLM 回傳結果無法解析為有效帳單' })
     } catch (e) {
       attempts.push({ source: 'llm', error: `LLM 解析失敗：${(e as Error).message}` })

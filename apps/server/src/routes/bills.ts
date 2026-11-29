@@ -5,10 +5,11 @@ import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import prisma from '@/prisma.js'
 import { DATA_DIR } from '@/paths.js'
-import { decryptPdf } from '@/services/pdf-parser.js'
+import { decryptPdf, extractPdfText } from '@/services/pdf-parser.js'
+import { getHardcodedParser } from '@/parsers/registry.js'
 import { parseBillWithLLM, getLlmProvider, LlmProvider } from '@/services/llm-parser.js'
 import { getBankPdfPassword } from '@/services/secrets.js'
-import { BillStatus, fundingRemaining, isAwaitingDebit, type FundingAccountSummary } from '@bill-alarm/shared/types'
+import { BillStatus, fundingRemaining, isAwaitingDebit, statementDetailKeys, statementDetailsFrom, type FundingAccountSummary } from '@bill-alarm/shared/types'
 import type { Bill, Prisma } from '../../generated/prisma/client.js'
 import { todayYMD, isValidYMD } from '@bill-alarm/shared/date'
 import { getAuthUser } from './auth.js'
@@ -38,7 +39,7 @@ app.get('/summary', async (c) => {
 
   // "Pending" figures cover everything still owed — pending AND overdue —
   // so the dashboard's headline number matches what the user must pay.
-  const [unpaid, paid] = await Promise.all([
+  const [unpaid, paid, pendingImportCount] = await Promise.all([
     prisma.bill.findMany({
       where: { status: { in: unpaidStatuses }, bank: { userId } },
       orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
@@ -51,6 +52,7 @@ app.get('/summary', async (c) => {
       },
     }),
     prisma.bill.count({ where: { status: BillStatus.PAID, billingPeriod: currentMonth, bank: { userId } } }),
+    prisma.billImport.count({ where: { status: 'pending', bank: { userId } } }),
   ])
 
   const totalPending = unpaid.reduce((sum, b) => sum + b.amount, 0)
@@ -82,6 +84,7 @@ app.get('/summary', async (c) => {
     totalTransferred,
     totalToFund,
     paidBillingPeriod: currentMonth,
+    pendingImportCount,
     fundingAccounts: [...accounts.values()],
     tasks: {
       overdue: overdue.slice(0, previewSize),
@@ -176,16 +179,15 @@ app.get('/', async (c) => {
 
 // Get single bill
 app.get('/:id', async (c) => {
-  const own = await ownBill(c, c.req.param('id'))
-  if (!own) return c.json({ error: 'Bill not found' }, 404)
-  const bill = await prisma.bill.findUnique({
-    where: { id: own.id },
+  const bill = await prisma.bill.findFirst({
+    where: { id: c.req.param('id'), bank: { userId: getAuthUser(c).id } },
     include: {
       bank: { select: { id: true, name: true, code: true, autoDebit: true, isActive: true, bankAccountId: true } },
       notifications: { orderBy: { sentAt: 'desc' } },
     },
   })
-  return c.json(bill)
+  if (!bill) return c.json({ error: 'Bill not found' }, 404)
+  return c.json({ ...bill, canReadStatementDetails: Boolean(bill.pdfPath && getHardcodedParser(bill.bank.code)?.parseStatementDetails) })
 })
 
 /**
@@ -312,12 +314,47 @@ app.post('/:id/unpay', async (c) => {
   }))
 })
 
+async function readStatementText(pdfPath: string, bank: { pdfPassword: string | null }) {
+  const file = await fs.readFile(path.join(DATA_DIR, pdfPath))
+  return extractPdfText(file, getBankPdfPassword(bank))
+}
+
+// Fill only documented breakdown fields on a historical bill, without changing bill or payment decisions.
+app.post('/:id/statement-details', async (c) => {
+  const bill = await prisma.bill.findFirst({
+    where: { id: c.req.param('id'), bank: { userId: getAuthUser(c).id } },
+    include: { bank: { select: { code: true, pdfPassword: true } } },
+  })
+  if (!bill) return c.json({ error: 'Bill not found' }, 404)
+  if (!bill.pdfPath) return c.json({ error: '此帳單沒有原始 PDF' }, 400)
+  const parseDetails = getHardcodedParser(bill.bank.code)?.parseStatementDetails
+  if (!parseDetails) return c.json({ error: '此銀行尚無帳單明細解析規則' }, 422)
+
+  let text: string | null
+  try {
+    text = await readStatementText(bill.pdfPath, bill.bank)
+  } catch (e) {
+    if ((e as Error).message.includes('ENCRYPTION_KEY')) return c.json({ error: '無法解密銀行設定，請檢查 ENCRYPTION_KEY' }, 500)
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return c.json({ error: '找不到原始 PDF' }, 404)
+    return c.json({ error: '無法讀取原始 PDF，請確認 PDF 密碼與檔案內容' }, 422)
+  }
+  const details = statementDetailsFrom(text ? parseDetails(text) : null)
+  if (!Object.keys(details).length) return c.json({ error: '無法從這份 PDF 辨識帳單明細' }, 422)
+
+  // A concurrently accepted revision may have replaced the source PDF while it was being read.
+  const where = { id: bill.id, pdfPath: bill.pdfPath, updatedAt: bill.updatedAt }
+  const hasChanges = statementDetailKeys.some(key => details[key] != null && details[key] !== bill[key])
+  const matched = hasChanges
+    ? (await prisma.bill.updateMany({ where, data: details })).count
+    : await prisma.bill.count({ where })
+  if (!matched) return c.json({ error: '帳單已更新，請重新載入後再補讀' }, 409)
+  return c.json(details)
+})
+
 // Re-parse a bill with LLM (user clicks "AI 重新解析")
 app.post('/:id/reparse', async (c) => {
-  const guard = await ownBill(c, c.req.param('id'))
-  if (!guard) return c.json({ error: 'Bill not found' }, 404)
-  const bill = await prisma.bill.findUnique({
-    where: { id: guard.id },
+  const bill = await prisma.bill.findFirst({
+    where: { id: c.req.param('id'), bank: { userId: getAuthUser(c).id } },
     include: { bank: true },
   })
   if (!bill) return c.json({ error: 'Bill not found' }, 404)
@@ -326,20 +363,9 @@ app.post('/:id/reparse', async (c) => {
   const provider = await getLlmProvider()
   if (provider === LlmProvider.None) return c.json({ error: 'LLM 未設定，請先到設定啟用 Gemini 或 Ollama' }, 400)
 
-  // Extract PDF text
-  let pdfText = ''
+  let pdfText: string
   try {
-    const filePath = path.join(DATA_DIR, bill.pdfPath)
-    const buffer = await fs.readFile(filePath)
-    const decrypted = await decryptPdf(buffer, getBankPdfPassword(bill.bank))
-    const mupdf = await import('mupdf')
-    const doc = mupdf.Document.openDocument(decrypted, 'application/pdf')
-    const pages: string[] = []
-    for (let i = 0; i < doc.countPages(); i++) {
-      const page = doc.loadPage(i)
-      pages.push(page.toStructuredText('preserve-whitespace').asText())
-    }
-    pdfText = pages.join('\n')
+    pdfText = await readStatementText(bill.pdfPath, bill.bank) ?? ''
   } catch (e) {
     return c.json({ error: `PDF 讀取失敗: ${(e as Error).message}` }, 500)
   }
@@ -352,16 +378,18 @@ app.post('/:id/reparse', async (c) => {
   }
   if (!parsed) return c.json({ error: 'LLM 無法解析此帳單' }, 422)
 
-  const updated = await prisma.bill.update({
-    where: { id: bill.id },
+  const [updated] = await prisma.bill.updateManyAndReturn({
+    where: { id: bill.id, updatedAt: bill.updatedAt },
     data: {
       amount: parsed.amount,
       minimumPayment: parsed.minimumPayment,
       dueDate: parsed.dueDate,
       billingPeriod: parsed.billingPeriod,
+      ...statementDetailsFrom(getHardcodedParser(bill.bank.code)?.parseStatementDetails?.(pdfText)),
       parseSource: 'llm',
     },
   })
+  if (!updated) return c.json({ error: '帳單已更新，請重新載入後再解析' }, 409)
   return c.json(updated)
 })
 
@@ -378,8 +406,14 @@ app.get('/:id/pdf', async (c) => {
   const filePath = path.join(DATA_DIR, bill.pdfPath)
   try {
     const encrypted = await fs.readFile(filePath)
-    const decrypted = await decryptPdf(encrypted, getBankPdfPassword(bill.bank))
-    return new Response(new Uint8Array(decrypted), {
+    const password = getBankPdfPassword(bill.bank)
+    // A manually uploaded statement may have used a one-time password.
+    // Serve its original bytes so the owner's PDF viewer can prompt for it.
+    const document = await decryptPdf(encrypted, password).catch((err: Error) => {
+      if (err.message.includes('密碼錯誤')) return encrypted
+      throw err
+    })
+    return new Response(new Uint8Array(document), {
       headers: {
         'Content-Type': 'application/pdf',
         'Content-Disposition': `inline; filename="${path.basename(bill.pdfPath)}"`,

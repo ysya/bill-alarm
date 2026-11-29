@@ -11,6 +11,16 @@ defineProps<{
 const loading = ref(true)
 const error = ref<string | null>(null)
 const pageCount = ref(0)
+type PdfPasswordRequest = { callback: (password: string) => void, isWrongPassword: boolean }
+const passwordRequest = shallowRef<PdfPasswordRequest | null>(null)
+const password = ref('')
+function unlock() {
+  if (!password.value || !passwordRequest.value) return
+  const request = passwordRequest.value
+  passwordRequest.value = null
+  request.callback(password.value)
+  password.value = ''
+}
 
 // vue-pdf-embed's `loaded` event emits a pdfjs-dist PDFDocumentProxy; pdfjs-dist
 // isn't a direct dependency here, so duck-type just the field we read instead of
@@ -30,12 +40,40 @@ function onLoadError(e: unknown) {
   <div class="relative rounded-md border bg-muted overflow-auto max-h-[80vh]">
     <!-- Loading overlay -->
     <div
-      v-if="loading"
+      v-if="loading && !passwordRequest"
       class="absolute inset-0 flex items-center justify-center text-muted-foreground pointer-events-none"
     >
       <Loader2 class="h-6 w-6 animate-spin" />
     </div>
 
+    <form
+      v-if="passwordRequest"
+      class="space-y-2 p-4"
+      @submit.prevent="unlock"
+    >
+      <Label for="viewer-pdf-password">輸入密碼以開啟這份 PDF</Label>
+      <Input
+        id="viewer-pdf-password"
+        v-model="password"
+        type="password"
+        autocomplete="off"
+        class="max-w-xs"
+        required
+      />
+      <p
+        v-if="passwordRequest.isWrongPassword"
+        class="text-sm text-destructive"
+        role="alert"
+      >
+        密碼不正確，請重新輸入。
+      </p>
+      <Button
+        type="submit"
+        size="sm"
+      >
+        開啟 PDF
+      </Button>
+    </form>
     <!-- Error -->
     <div
       v-else-if="error"
@@ -53,6 +91,7 @@ function onLoadError(e: unknown) {
       @loaded="onLoaded"
       @loading-failed="onLoadError"
       @rendering-failed="onLoadError"
+      @password-requested="passwordRequest = $event"
     />
   </div>
 </template>

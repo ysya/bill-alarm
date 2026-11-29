@@ -137,7 +137,7 @@ async function handleGmailSearch(query: string, password?: string, outDir?: stri
 
     console.log(`[${i + 1}/${refs.length}] ${email.subject}`)
     console.log(`  From: ${email.from}`)
-    console.log(`  Date: ${email.date.toISOString()}`)
+    console.log(`  Date: ${email.date?.toISOString() ?? '(unknown)'}`)
     console.log(`  Attachments: ${email.attachments.map(a => a.filename).join(', ') || '(none)'}`)
 
     const pdfBuffers = await getPdfBuffers(email.attachments)

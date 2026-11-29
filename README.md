@@ -10,7 +10,8 @@ Gmail scans cover both inbox and archived messages through the All Mail folder, 
 
 - **Automatic email scanning** - Periodically fetches credit card statement emails via per-user IMAP (Gmail App Password or any IMAP host)
 - **Scan recovery** - Open the relevant mailbox or bank PDF password settings from a scan error, then retry the individual message when its mailbox identity is available.
-- **PDF bill parsing** - Extracts amount, due date from password-protected PDF statements
+- **Statement import** - Scans PDF and ZIP attachments, extracts labeled amounts and dates from email bodies, and queues statement-link notices for manual entry or PDF upload. Review corrected statements side by side before applying them.
+- **Statement breakdown** - Supported bank formats also show previous balances, payments, new charges, interest, or late fees. Existing bills with a saved PDF can recover these fields from the bill detail page.
 - **Manual auto-debit tracking** - Mark a transfer when you fund the debit account and confirm settlement after checking your bank. The dashboard totals what each account still needs, including any increase since the transfer.
 - **Payment reminders** - Telegram notifications and a personal ICS calendar feed cover upcoming due dates. Enable debit confirmation reminders to get a prompt after a funded bill's due date. Set `APP_BASE_URL` to your public app URL for bill links in reminders.
 - **Multi-bank support** - Plugin-based parser system, easy to add new banks

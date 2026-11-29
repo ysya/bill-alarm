@@ -23,6 +23,9 @@ async function retry(logId: string, index: number) {
       expanded.value.add(result.scanLogId)
       toast.warning(result.newBills ? '已建立帳單，仍有項目需要確認' : '單封重試未完成', { description: result.errors[0]?.reason })
     }
+    else if (result.reviewCount) {
+      toast.info(`${result.reviewCount} 筆帳單待確認`, { action: { label: '查看帳單', onClick: () => navigateTo('/bills/import') } })
+    }
     else if (result.newBills) {
       toast.success('已從這封信建立帳單')
     }

@@ -13,7 +13,9 @@ export interface EmailMessage {
   id: string
   subject: string
   from: string
-  date: Date
+  /** The parsed mailbox address, excluding the untrusted display name. */
+  fromAddress: string
+  date: Date | null
   text: string
   html: string
   snippet: string
@@ -21,12 +23,9 @@ export interface EmailMessage {
 }
 
 export interface SearchCriteria {
-  /** OR-matched FROM patterns (bank sender addresses). */
-  senders: string[]
+  /** Match each configured bank's sender and subject together. */
+  banks: { from: string; subject: string }[]
   sinceDays: number
-  /** Gmail fast-path filter only; standard IMAP has no such criterion and ignores
-   *  this — the scan pipeline already post-filters by PDF attachment presence. */
-  hasAttachment: boolean
 }
 
 export interface VerifyResult {
