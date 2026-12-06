@@ -101,7 +101,16 @@ function sourceKey(part: EmailPart) {
 
 export function findEmailImport(part: EmailPart & { userId: string }) {
   return prisma.billImport.findFirst({
-    where: { ...sourceKey(part), bank: { userId: part.userId } }, select: { id: true, status: true },
+    where: { ...sourceKey(part), bank: { userId: part.userId } }, select: { id: true, status: true, billId: true, parseSource: true },
+  })
+}
+
+export async function recordSkippedEmailPart(part: EmailPart) {
+  const key = sourceKey(part)
+  await prisma.billImport.upsert({
+    where: { bankId_sourceKey: key }, update: {},
+    create: { ...key, sourceEmailId: part.sourceEmailId, kind: 'scan_receipt', status: 'confirmed' },
+    select: { id: true },
   })
 }
 

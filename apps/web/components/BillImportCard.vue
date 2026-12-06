@@ -20,14 +20,14 @@ const form = reactive({
 })
 const title = computed(() => {
   if (props.item.kind === 'revision') return '帳單更正'
-  if (!props.item.canConfirm) return '待補帳單'
+  if (!props.item.canConfirm) return props.item.hasPdf ? '待核對 PDF' : '待補帳單'
   return '待確認'
 })
 const sourceDate = computed(() => new Date(props.item.receivedAt || props.item.createdAt).toLocaleDateString('zh-TW'))
 const sourceLabel = computed(() => {
   if (props.item.parseSource === 'manual') return '手動填寫'
   if (props.item.parseSource === 'body') return '信件內文'
-  if (props.item.hasPdf) return '帳單 PDF'
+  if (props.item.hasPdf) return 'PDF 文件'
   if (props.item.kind === 'link') return '帳單連結通知'
   return '帳單通知'
 })
@@ -69,7 +69,7 @@ function preview() {
       {{ item.warning }}
     </p>
     <p
-      v-if="!item.canConfirm && !editing"
+      v-if="!item.canConfirm && !item.warning && !editing"
       class="text-sm"
     >
       {{ item.hasPdf ? '請核對 PDF 上的帳期、應繳金額與截止日，再填寫資料。' : '請從銀行原信或網銀核對這期帳單，再補上 PDF 或填寫資料。' }}

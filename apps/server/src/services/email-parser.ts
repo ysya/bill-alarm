@@ -37,6 +37,7 @@ export interface ScanResult {
   scanned: number
   newBills: Array<{ bill: Bill; bank: Bank; warning?: string }>
   errors: LoggedScanError[]
+  skippedDocuments: number
   reviewCount?: number
   skipReason?: string
 }
@@ -49,7 +50,7 @@ export interface ScanCallbacks {
 }
 
 export async function scanAndProcessEmails(user: ScanUser, callbacks?: ScanCallbacks, retry?: RetryTarget): Promise<ScanResult> {
-  const result: ScanResult = { scanned: 0, newBills: [], errors: [], reviewCount: 0 }
+  const result: ScanResult = { scanned: 0, newBills: [], errors: [], skippedDocuments: 0, reviewCount: 0 }
 
   // Mailbox is the more fundamental prerequisite: check it before spending a
   // query on banks, and report it even when the user has no banks configured.
@@ -144,12 +145,16 @@ export async function scanAndProcessEmails(user: ScanUser, callbacks?: ScanCallb
           const processed = await processStatementEmail(bank, email, session.mailboxKey)
           result.reviewCount = (result.reviewCount ?? 0) + processed.reviewCount
           result.newBills.push(...processed.bills.map(bill => ({ bill, bank })))
-          progressReason = processed.reason
-          if (processed.bills.length) {
-            progressStatus = 'success'
-            if (!processed.reviewCount) progressReason = undefined
-          }
+          result.skippedDocuments += processed.skippedDocuments
+          const importedOrQueued = processed.bills.length > 0 || processed.reviewCount > 0
+          if (processed.bills.length) progressStatus = 'success'
+          else if (processed.skippedDocuments && !importedOrQueued) progressStatus = 'skipped'
           for (const issue of processed.issues) recordError(issue.stage, issue.reason)
+          if (!processed.issues.length) progressReason = processed.reason
+          else if (importedOrQueued) {
+            progressStatus = 'partial'
+            progressReason = `${processed.reason}，${processed.issues[0].reason}`
+          }
           if (processed.complete && session.mailboxKey) await markEmailComplete(bank.id, session.mailboxKey, msgId)
         } catch (e) {
           const msg = (e as Error).message ?? String(e)
@@ -212,7 +217,7 @@ export async function runScanWithLog(request: 'manual' | 'cron' | RetryTarget, u
       data: { trigger, startedAt: new Date(), userId: user.id },
     })
 
-    let result: ScanResult = { scanned: 0, newBills: [], errors: [] }
+    let result: ScanResult = { scanned: 0, newBills: [], errors: [], skippedDocuments: 0 }
     let fatal: string | null = null
     try {
       result = await scanAndProcessEmails(user, {

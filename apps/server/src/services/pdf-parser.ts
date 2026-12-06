@@ -1,6 +1,8 @@
 import type { Attachment } from './email/types.js'
 import { withTimeout } from './util/timeout.js'
 
+export type PdfAttachment = Pick<Attachment, 'filename' | 'data'>
+
 async function parsePdf(buffer: Buffer, password?: string): Promise<string> {
   const mupdf = await import('mupdf')
   const doc = mupdf.Document.openDocument(buffer, 'application/pdf')
@@ -56,10 +58,10 @@ export async function decryptPdf(pdfBuffer: Buffer, password?: string): Promise<
 /**
  * Extract PDF files from a ZIP buffer.
  */
-export async function extractPdfsFromZip(zipBuffer: Buffer, onEntryError?: () => void): Promise<Array<{ filename: string; data: Buffer }>> {
+export async function extractPdfsFromZip(zipBuffer: Buffer, onEntryError?: () => void): Promise<PdfAttachment[]> {
   const { default: AdmZip } = await import('adm-zip')
   const zip = new AdmZip(zipBuffer)
-  const pdfs: Array<{ filename: string; data: Buffer }> = []
+  const pdfs: PdfAttachment[] = []
 
   for (const entry of zip.getEntries()) {
     if (/\.pdf$/i.test(entry.entryName) && !entry.isDirectory) {
@@ -76,22 +78,21 @@ export async function extractPdfsFromZip(zipBuffer: Buffer, onEntryError?: () =>
 }
 
 /**
- * Given a list of email attachments, extract all PDF buffers
- * (handling both direct PDFs and PDFs inside ZIPs).
+ * Collect PDFs in delivery order, preserving direct and archived filenames.
  */
-export async function getPdfBuffers(
+export async function collectEmailPdfs(
   attachments: Attachment[],
   onZipError?: () => void,
-): Promise<Buffer[]> {
-  const pdfs: Buffer[] = []
+): Promise<PdfAttachment[]> {
+  const pdfs: PdfAttachment[] = []
 
   for (const att of attachments) {
     if (att.contentType === 'application/pdf' || /\.pdf$/i.test(att.filename)) {
-      pdfs.push(att.data)
+      pdfs.push(att)
     } else if (att.contentType === 'application/zip' || /\.zip$/i.test(att.filename)) {
       try {
         const extracted = await extractPdfsFromZip(att.data, onZipError)
-        pdfs.push(...extracted.map((e) => e.data))
+        for (const pdf of extracted) pdfs.push(pdf)
       } catch {
         onZipError?.()
       }

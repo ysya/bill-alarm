@@ -1,5 +1,5 @@
 export type ScanTrigger = 'manual' | 'cron' | 'retry'
-export type ScanItemStatus = 'matched' | 'success' | 'error' | 'skipped'
+export type ScanItemStatus = 'matched' | 'success' | 'partial' | 'error' | 'skipped'
 
 export type ScanErrorStage =
   | 'email_search'

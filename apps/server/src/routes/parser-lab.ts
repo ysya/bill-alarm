@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import { getEmailProviderFor } from '@/services/email/index.js'
-import { extractPdfText, getPdfBuffers, decryptPdf } from '@/services/pdf-parser.js'
+import { extractPdfText, collectEmailPdfs, decryptPdf } from '@/services/pdf-parser.js'
 import { parseBill } from '@/services/bill-parser.js'
 import { getBankPdfPassword } from '@/services/secrets.js'
 import prisma from '@/prisma.js'
@@ -77,12 +77,12 @@ app.get('/email/message/:id/parse', async (c) => {
   const email = await provider.fetchOne(c.req.param('id'))
   if (!email) return c.json({ error: 'Email not found' }, 404)
 
-  const pdfBuffers = await getPdfBuffers(email.attachments)
-  if (pdfBuffers.length === 0) return c.json({ error: 'No PDF attachments found' })
+  const pdfs = await collectEmailPdfs(email.attachments)
+  if (pdfs.length === 0) return c.json({ error: 'No PDF attachments found' })
 
   let pdfText: string | null = null
   let extractError: string | null = null
-  for (const buf of pdfBuffers) {
+  for (const { data: buf } of pdfs) {
     try {
       pdfText = await extractPdfText(buf, password)
       if (pdfText) break

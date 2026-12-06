@@ -41,6 +41,7 @@ async function manualScan(c: Context, target?: RetryTarget) {
     return c.json({
       scanLogId,
       scanned: result.scanned,
+      skippedDocuments: result.skippedDocuments,
       newBills: result.newBills.length,
       reviewCount: result.reviewCount ?? 0,
       errors: [...result.errors, ...notifyErrors].map(publicScanError),

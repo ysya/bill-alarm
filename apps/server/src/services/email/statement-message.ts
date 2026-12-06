@@ -2,19 +2,17 @@ import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { daysUntil } from '@bill-alarm/shared/date'
-import type { ScanErrorStage } from '@bill-alarm/shared/scan'
 import { BillStatus, statementDetailsFrom, type ParsedBill } from '@bill-alarm/shared/types'
 import type { Bank, Bill } from '../../../generated/prisma/client.js'
 import { PDF_DIR } from '@/paths.js'
 import prisma from '@/prisma.js'
-import { parseBill, type ParseSource } from '../bill-parser.js'
-import { findEmailImport, queueEmailImport, recordHandledEmailImport, statementDiffers } from '../bill-imports.js'
-import { extractPdfText, getPdfBuffers } from '../pdf-parser.js'
-import { getBankPdfPassword } from '../secrets.js'
+import type { ParseSource } from '../bill-parser.js'
+import { findEmailImport, queueEmailImport, recordHandledEmailImport, recordSkippedEmailPart, statementDiffers } from '../bill-imports.js'
+import { collectEmailPdfs } from '../pdf-parser.js'
+import { inspectStatementPdf, isPaymentSlip, type ScanIssue } from './statement-document.js'
 import { readStatementBody } from './statement-body.js'
 import type { EmailMessage } from './types.js'
 
-type ScanIssue = { stage: ScanErrorStage; reason: string }
 type EmailPart = { bankId: string; userId: string; mailboxKey: string; sourceEmailId: string; partKey: string }
 type PdfStatement = { part: EmailPart; bytes: Buffer; snippet: string; parsed: ParsedBill; source: ParseSource }
 
@@ -92,7 +90,8 @@ async function handleCandidate(candidate: PdfStatement, candidates: PdfStatement
 }
 
 function completedKey(mailboxKey: string, messageId: string) {
-  return 'complete-' + createHash('sha256').update(JSON.stringify([mailboxKey, messageId])).digest('hex')
+  // Older receipts could mark a message complete while silently dropping a companion PDF.
+  return 'complete-v2-' + createHash('sha256').update(JSON.stringify([mailboxKey, messageId])).digest('hex')
 }
 
 export async function completedEmailIds(bankIds: string[], mailboxKey: string | undefined, messageIds: string[]) {
@@ -119,8 +118,11 @@ export async function markEmailComplete(bankId: string, mailboxKey: string, sour
 
 export async function processStatementEmail(bank: Bank, email: EmailMessage, mailboxKey: string | undefined) {
   const issues: ScanIssue[] = []
+  const warnings: ScanIssue[] = []
   let unreadableArchive = false
-  const pdfs = await getPdfBuffers(email.attachments, () => { unreadableArchive = true })
+  const attachments = await collectEmailPdfs(email.attachments, () => { unreadableArchive = true })
+  const pdfs = attachments.filter(pdf => !isPaymentSlip(bank.code, pdf.filename))
+  const paymentSlips = attachments.length - pdfs.length
   if (unreadableArchive) issues.push({ stage: 'pdf_extract', reason: '壓縮附件無法完整讀取，請檢查原信或手動匯入 PDF' })
   const partBase = {
     bankId: bank.id, userId: bank.userId, sourceEmailId: email.id,
@@ -133,11 +135,11 @@ export async function processStatementEmail(bank: Bank, email: EmailMessage, mai
   const legacy = pdfs.length ? await legacyAttachment(bank.id, email.id) : undefined
   let recognizedPdf = false
   let recognizedBody = false
+  let accountSummaries = 0
   let reviewCount = 0
   let reason = '無可辨識的帳單內容'
-  let unrecognizedPdfError: ScanIssue | undefined
 
-  for (const bytes of pdfs) {
+  for (const { data: bytes } of pdfs) {
     const hash = createHash('sha256').update(bytes).digest('hex')
     if (seen.has(hash)) continue
     seen.add(hash)
@@ -145,41 +147,42 @@ export async function processStatementEmail(bank: Bank, email: EmailMessage, mai
     const receipt = await findEmailImport(part)
     if (receipt || legacy?.hash === hash) {
       if (!receipt && legacy) await recordHandledEmailImport(prisma, { ...part, billId: legacy.billId })
-      recognizedPdf = true
+      // An unidentified attachment can recur alongside a different billing notice.
+      recognizedPdf ||= !receipt || Boolean(receipt.billId || receipt.parseSource)
       reason = receipt?.status === 'pending' ? '帳單已在待確認清單' : '此信件已處理過'
       continue
     }
 
-    let text: string | null
-    try {
-      text = await extractPdfText(bytes, getBankPdfPassword(bank))
-    } catch (error) {
-      const password = (error as Error).message.includes('密碼')
-      issues.push(password
-        ? { stage: 'pdf_password', reason: 'PDF 密碼錯誤，請至銀行管理更新密碼' }
-        : { stage: 'pdf_extract', reason: 'PDF 文字擷取失敗' })
+    // This decision depends on the message subject. Scope it to this mailbox and UID.
+    const summaryPart = { ...partBase, partKey: `account-summary:${hash}` }
+    if (bank.code === 'chb' && await findEmailImport(summaryPart)) {
+      accountSummaries++
       continue
     }
-    if (!text) {
-      issues.push({ stage: 'pdf_extract', reason: 'PDF 沒有可讀的文字' })
-      continue
-    }
-
-    const looksLikeStatement = /本期應繳|最低應繳|繳款截止|應繳總額|最後繳款日|信用卡(?:電子)?帳單|statement balance|payment due date|minimum payment/i.test(text)
-    let outcome
-    try {
-      outcome = await parseBill(text, bank, { allowLlm: pdfs.length === 1 || looksLikeStatement })
-    } catch {
-      issues.push({ stage: 'parse_failed', reason: 'PDF 解析失敗，請重試此封郵件' })
-      continue
-    }
-    if (outcome.bill && outcome.source) {
-      recognizedPdf = true
-      candidates.push({ part, bytes, snippet: text.slice(0, 500), parsed: outcome.bill, source: outcome.source })
-    } else {
-      const error: ScanIssue = { stage: 'parse_failed', reason: outcome.attempts.at(-1)?.error ?? '無法解析帳單' }
-      if (looksLikeStatement) issues.push(error)
-      else unrecognizedPdfError = error
+    const document = await inspectStatementPdf(bank, email.subject, bytes, pdfs.length === 1)
+    switch (document.kind) {
+      case 'statement':
+        recognizedPdf = true
+        candidates.push({ part, bytes, parsed: document.parsed, source: document.source, snippet: document.snippet })
+        break
+      case 'account-summary':
+        await recordSkippedEmailPart(summaryPart)
+        accountSummaries++
+        break
+      case 'unrecognized':
+        try {
+          await queueEmailImport({
+            ...part, ...info, kind: 'pdf', pdf: bytes,
+            warning: '無法辨識這份 PDF 的用途。請開啟附件確認。若是帳單，可填寫資料匯入，其他文件可選擇忽略。',
+          })
+          reviewCount++
+        } catch {
+          issues.push({ stage: 'unexpected', reason: '無法將 PDF 加入待確認清單，請重試此封郵件' })
+        }
+        break
+      case 'failed':
+        issues.push(document.issue)
+        break
     }
   }
 
@@ -190,7 +193,7 @@ export async function processStatementEmail(bank: Bank, email: EmailMessage, mai
       else if (outcome.kind === 'identical') reason = '已存在相同帳單'
       else {
         reviewCount++
-        if (outcome.warning) issues.push({ stage: 'sanity_check', reason: `解析結果異常（${outcome.warning}），請確認匯入內容` })
+        if (outcome.warning) warnings.push({ stage: 'sanity_check', reason: `解析結果異常（${outcome.warning}），請確認匯入內容` })
       }
     } catch {
       // Other attachments already filed still need their normal notifications.
@@ -218,12 +221,15 @@ export async function processStatementEmail(bank: Bank, email: EmailMessage, mai
           reviewCount++
         }
       } else reason = previous.status === 'pending' ? '帳單已在待確認清單' : '此信件已處理過'
-    } else if (unrecognizedPdfError && !issues.length) {
-      issues.push(unrecognizedPdfError)
     }
   }
 
-  if (reviewCount) reason = `有 ${reviewCount} 份帳單待確認`
-  const complete = !issues.length && (recognizedPdf || recognizedBody)
-  return { bills, issues, reviewCount, reason, complete }
+  const summary: string[] = []
+  if (bills.length) summary.push(`已匯入 ${bills.length} 筆帳單`)
+  if (reviewCount) summary.push(`有 ${reviewCount} 份文件待確認`)
+  if (paymentSlips) summary.push(`略過 ${paymentSlips} 份繳款聯`)
+  if (accountSummaries) summary.push(`略過 ${accountSummaries} 份綜合對帳單`)
+  const skippedDocuments = paymentSlips + accountSummaries
+  const complete = !issues.length && (attachments.length > 0 || recognizedBody)
+  return { bills, issues: [...issues, ...warnings], reviewCount, skippedDocuments, complete, reason: summary.join('，') || reason }
 }

@@ -31,7 +31,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { getEmailProviderFor } from '../src/services/email/index.js'
-import { extractPdfText, getPdfBuffers } from '../src/services/pdf-parser.js'
+import { extractPdfText, collectEmailPdfs } from '../src/services/pdf-parser.js'
 
 const { values } = parseArgs({
   options: {
@@ -140,14 +140,14 @@ async function handleGmailSearch(query: string, password?: string, outDir?: stri
     console.log(`  Date: ${email.date?.toISOString() ?? '(unknown)'}`)
     console.log(`  Attachments: ${email.attachments.map(a => a.filename).join(', ') || '(none)'}`)
 
-    const pdfBuffers = await getPdfBuffers(email.attachments)
-    if (pdfBuffers.length === 0) {
+    const pdfs = await collectEmailPdfs(email.attachments)
+    if (pdfs.length === 0) {
       console.log('  → 沒有 PDF 附件，跳過\n')
       continue
     }
 
-    for (let j = 0; j < pdfBuffers.length; j++) {
-      const buf = pdfBuffers[j]
+    for (let j = 0; j < pdfs.length; j++) {
+      const { data: buf } = pdfs[j]
       const label = `email${i + 1}_pdf${j + 1}`
 
       try {

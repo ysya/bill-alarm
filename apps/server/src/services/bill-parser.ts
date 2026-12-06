@@ -9,6 +9,7 @@ export type ParseSource = 'template' | 'hardcoded' | 'llm'
 export interface ParseAttempt {
   source: ParseSource
   error: string
+  retryable?: boolean
 }
 
 export interface ParseOutcome {
@@ -43,7 +44,7 @@ export async function parseBill(
       if (bill) return { bill: { ...bill, ...hardcoded?.parseStatementDetails?.(text) }, source: 'template', attempts }
       attempts.push({ source: 'template', error: '模板規則無法匹配欄位' })
     } catch (e) {
-      attempts.push({ source: 'template', error: `模板設定 JSON 無效: ${(e as Error).message}` })
+      attempts.push({ source: 'template', error: `模板設定 JSON 無效: ${(e as Error).message}`, retryable: true })
     }
   }
 
@@ -63,7 +64,7 @@ export async function parseBill(
       if (bill) return { bill: { ...bill, ...hardcoded?.parseStatementDetails?.(text) }, source: 'llm', attempts }
       attempts.push({ source: 'llm', error: 'LLM 回傳結果無法解析為有效帳單' })
     } catch (e) {
-      attempts.push({ source: 'llm', error: `LLM 解析失敗：${(e as Error).message}` })
+      attempts.push({ source: 'llm', error: `LLM 解析失敗：${(e as Error).message}`, retryable: true })
     }
   }
 

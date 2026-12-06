@@ -46,7 +46,7 @@ describe('parseBill chain', () => {
   it('falls through invalid template JSON to hardcoded, recording the attempt', async () => {
     const r = await parseBill(ESUN_TEXT, { code: 'esun', name: '玉山', parserConfig: '{not json' }, { allowLlm: false })
     expect(r.source).toBe('hardcoded')
-    expect(r.attempts).toEqual([{ source: 'template', error: expect.stringContaining('JSON') }])
+    expect(r.attempts).toEqual([{ source: 'template', error: expect.stringContaining('JSON'), retryable: true }])
   })
 
   it('unknown bank + llm disallowed -> null with attempts, llm never called', async () => {

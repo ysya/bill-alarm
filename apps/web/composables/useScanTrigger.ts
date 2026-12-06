@@ -12,7 +12,8 @@ export function useScanTrigger() {
       const errorCount = result.errors?.length ?? 0
       const firstReason = result.errors?.[0]?.reason
       const review = result.reviewCount ? `，${result.reviewCount} 筆待補件或確認` : ''
-      const summary = `掃描 ${result.scanned} 封郵件，發現 ${result.newBills} 筆新帳單${review}${errorCount > 0 ? `，${errorCount} 個錯誤` : ''}。`
+      const skipped = result.skippedDocuments ? `，略過 ${result.skippedDocuments} 份非帳單文件` : ''
+      const summary = `掃描 ${result.scanned} 封郵件，發現 ${result.newBills} 筆新帳單${review}${skipped}${errorCount > 0 ? `，${errorCount} 個錯誤` : ''}。`
       const desc = errorCount > 0 && firstReason ? `${summary}\n首個錯誤：${firstReason}` : summary
       const action = result.reviewCount && !errorCount
         ? { label: '查看待處理帳單', onClick: () => navigateTo('/bills/import') }

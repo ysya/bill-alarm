@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
 import AdmZip from 'adm-zip'
 import os from 'node:os'
 import path from 'node:path'
@@ -20,7 +21,7 @@ afterAll(() => {
 
 const { sessions, extract } = vi.hoisted(() => ({
   sessions: new Map<string, EmailSession>(),
-  extract: vi.fn(async (bytes: Buffer) => bytes.toString()),
+  extract: vi.fn(async (bytes: Buffer): Promise<string | null> => bytes.toString()),
 }))
 vi.mock('../email/index.js', () => ({
   getEmailProviderFor: ({ id }: { id: string }) => ({ withSession: (fn: (session: EmailSession) => unknown) => fn(sessions.get(id)!) }),
@@ -30,6 +31,7 @@ vi.mock('../pdf-parser.js', async importOriginal => ({
 }))
 
 const { default: prisma } = await import('@/prisma.js')
+const { dismissBillImport, listBillImports, pendingImportPdf } = await import('../bill-imports.js')
 const { scanAndProcessEmails } = await import('../email-parser.js')
 const { matchesBankEmail, readStatementBody } = await import('../email/statement-body.js')
 const from = 'cards@bank.example'
@@ -49,10 +51,10 @@ function message(id: string, attachments: string[] = [], fields: Partial<EmailMe
   }
 }
 
-async function mailbox(username: string, messages: EmailMessage[]) {
+async function mailbox(username: string, messages: EmailMessage[], bankSettings: { code?: string; emailSubjectPattern?: string } = {}) {
   const user = await prisma.user.create({ data: { username, passwordHash: 'x:y' } })
   const bank = await prisma.bank.create({
-    data: { userId: user.id, name: username, emailSenderPattern: from, emailSubjectPattern: subject, parserConfig: template },
+    data: { userId: user.id, name: username, emailSenderPattern: from, emailSubjectPattern: subject, parserConfig: template, ...bankSettings },
   })
   const fetch = vi.fn(async (ref: { id: string }) => messages.find(m => m.id === ref.id) ?? null)
   sessions.set(user.id, {
@@ -98,6 +100,161 @@ describe('statement acquisition', () => {
     expect(matchesBankEmail({ ...email, fromAddress: 'cards@bank.example.attacker.test' }, { emailSenderPattern: from, emailSubjectPattern: subject })).toBe(false)
   })
 
+  it('skips Chang Hwa consolidated account statements before bill parsing and remembers the skip', async () => {
+    const text = '彰化銀行 綜合對帳單\n活期存款\n外幣存款\n信託基金'
+    const mails = [message('51', [text], { subject: '彰化銀行 2026 年 10 月份綜合對帳單' })]
+    const { scan, fetch } = await mailbox('consolidated-account', mails, { code: 'chb', emailSubjectPattern: '綜合對帳單' })
+    const parse = vi.spyOn(await import('../bill-parser.js'), 'parseBill')
+    try {
+      expect(await scan()).toMatchObject({ newBills: [], reviewCount: 0, errors: [] })
+      expect(await scan()).toMatchObject({ newBills: [], reviewCount: 0, errors: [] })
+      expect(parse).not.toHaveBeenCalled()
+      expect(fetch).toHaveBeenCalledTimes(1)
+    } finally {
+      parse.mockRestore()
+    }
+  })
+
+  it('retries only the unresolved PDF when a consolidated statement was already classified', async () => {
+    const summary = '綜合對帳單 活期存款'
+    const mail = message('57', [summary, pdfStatement(4600)], { subject: '綜合對帳單' })
+    const { scan, user } = await mailbox('mixed-consolidated', [mail], { code: 'chb', emailSubjectPattern: '綜合對帳單' })
+    extract.mockImplementationOnce(async bytes => bytes.toString()).mockRejectedValueOnce(new Error('PDF 密碼錯誤'))
+    expect(await scan()).toMatchObject({ errors: [{ stage: 'pdf_password' }], newBills: [] })
+    extract.mockClear()
+    expect((await scan()).newBills.map(({ bill }) => bill.amount)).toEqual([4600])
+    expect(extract.mock.calls.map(([bytes]) => bytes.toString())).toEqual([pdfStatement(4600)])
+
+    // The same UID in a different mailbox must be classified again.
+    sessions.set(user.id, { ...sessions.get(user.id)!, mailboxKey: 'different-mailbox' })
+    extract.mockClear()
+    expect(await scan()).toMatchObject({ errors: [], newBills: [] })
+    expect(extract.mock.calls.map(([bytes]) => bytes.toString())).toContain(summary)
+  })
+
+  it('still imports a credit card statement with a consolidated heading', async () => {
+    const mails = [message('52', [`彰化銀行 綜合對帳單\n${pdfStatement(4100)}`], { subject: '彰化銀行綜合對帳單' })]
+    const { scan } = await mailbox('consolidated-card', mails, { code: 'chb', emailSubjectPattern: '綜合對帳單' })
+    const result = await scan()
+    expect(result.errors).toEqual([])
+    expect(result.newBills.map(({ bill }) => bill.amount)).toEqual([4100])
+  })
+
+  it.each([
+    ['sinopac', '永豐銀行信用卡繳款聯.pdf'],
+    ['taishin', 'TSB_PaymentSlip_123456.pdf'],
+  ])('skips the %s payment slip beside a recognized bill', async (code, filename) => {
+    const email = message('53', [pdfStatement(4500)])
+    const slip = Buffer.from('image-only payment slip')
+    email.attachments.unshift({ filename, data: slip, contentType: 'application/pdf' })
+    const { scan, fetch } = await mailbox(`${code}-payment-slip`, [email], { code })
+    extract.mockImplementationOnce(async bytes => bytes.equals(slip) ? null : bytes.toString())
+    const result = await scan()
+    expect(result.newBills.map(({ bill }) => bill.amount)).toEqual([4500])
+    expect(result.errors).toEqual([])
+    expect(await scan()).toMatchObject({ newBills: [], errors: [] })
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('applies the same rules to nested ZIP entries and closes slip-only messages', async () => {
+    const zip = new AdmZip()
+    zip.addFile('docs/TSB_PaymentSlip_123.PDF', Buffer.from(''))
+    zip.addFile('docs/card.pdf', Buffer.from(pdfStatement(2100)))
+    const mails = [
+      message('54', [], { attachments: [{ filename: 'documents.zip', contentType: 'application/zip', data: zip.toBuffer() }] }),
+      message('55', [], { attachments: [{ filename: 'TSB_PaymentSlip_456.pdf', contentType: 'application/pdf', data: Buffer.from('') }] }),
+    ]
+    const { user, fetch, scan } = await mailbox('zipped-slips', mails, { code: 'taishin' })
+    const progress = vi.fn()
+    const result = await scanAndProcessEmails(user, { onProgress: progress })
+    expect(result).toMatchObject({ errors: [], skippedDocuments: 2 })
+    expect(result.newBills.map(({ bill }) => bill.amount)).toEqual([2100])
+    expect(progress).toHaveBeenCalledWith(1, 2, 'zipped-slips', 'success', '已匯入 1 筆帳單，略過 1 份繳款聯')
+    expect(progress).toHaveBeenCalledWith(2, 2, 'zipped-slips', 'skipped', '略過 1 份繳款聯')
+    expect(await scan()).toMatchObject({ errors: [], newBills: [], skippedDocuments: 0 })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps an unknown image-only PDF retryable alongside a known payment slip', async () => {
+    const mail = message('56', [''])
+    mail.attachments.push({ filename: '永豐銀行信用卡繳款聯.pdf', contentType: 'application/pdf', data: Buffer.from('slip') })
+    const { scan, fetch } = await mailbox('unknown-image', [mail], { code: 'sinopac' })
+    for (const attempt of [1, 2]) {
+      expect(await scan()).toMatchObject({ errors: [{ stage: 'pdf_extract' }], newBills: [], skippedDocuments: 1 })
+      expect(fetch).toHaveBeenCalledTimes(attempt)
+    }
+  })
+
+  it('files the statement and queues its unidentified companion PDF exactly once', async () => {
+    const unknown = 'Attachment without a document type'
+    const files = [pdfStatement(720), unknown, unknown]
+    const mails = [message('60', files)]
+    const { scan, user, fetch, bank } = await mailbox('unknown-companion', mails)
+    const first = await scan()
+    expect(first.newBills.map(({ bill }) => bill.amount)).toEqual([720])
+    expect(first).toMatchObject({ errors: [], reviewCount: 1 })
+    const reviews = await listBillImports(user.id)
+    expect(reviews).toHaveLength(1)
+    const [item] = reviews
+    expect(item).toMatchObject({ kind: 'pdf', parsed: null, hasPdf: true, canEditManual: true, canConfirm: false })
+    expect(Buffer.from(await pendingImportPdf(user.id, item.id)).toString()).toBe(unknown)
+    expect(await scan()).toMatchObject({ errors: [], reviewCount: 0, newBills: [] })
+    expect(fetch).toHaveBeenCalledTimes(1)
+
+    await dismissBillImport(user.id, item.id, item.version)
+    mails.push(message('61', files))
+    expect(await scan()).toMatchObject({ errors: [], reviewCount: 0, newBills: [] })
+    expect(await listBillImports(user.id)).toHaveLength(0)
+    expect(await prisma.bill.count({ where: { bankId: bank.id } })).toBe(1)
+  })
+
+  it('finishes an unknown-only email and checks new message bodies even if the attachment was dismissed', async () => {
+    const unknown = 'Unlabeled attachment'
+    const mails = [message('62', [unknown])]
+    const { scan, user, pending, fetch } = await mailbox('unknown-with-body', mails)
+    expect(await scan()).toMatchObject({ errors: [], reviewCount: 1, newBills: [] })
+    const [item] = await pending()
+    await dismissBillImport(user.id, item.id, item.version)
+    mails.push(message('63', [unknown], { text: '本期應繳總金額：150元' }))
+    expect(await scan()).toMatchObject({ errors: [], reviewCount: 1, newBills: [] })
+    expect((await pending()).map(row => row.kind)).toEqual(['body'])
+    expect(await scan()).toMatchObject({ errors: [], reviewCount: 0, newBills: [] })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('recovers a companion PDF missed by a previous scanner without filing the statement again', async () => {
+    const statement = pdfStatement(820)
+    const mail = message('64', [statement, 'Unidentified second document'])
+    const { scan, bank, fetch } = await mailbox('legacy-completion', [mail])
+    const bill = await prisma.bill.create({ data: { bankId: bank.id, sourceEmailId: mail.id, billingPeriod: period, dueDate, amount: 820 } })
+    const hash = (text: string) => createHash('sha256').update(text).digest('hex')
+    const base = { bankId: bank.id, sourceEmailId: mail.id, status: 'confirmed' }
+    await prisma.billImport.createMany({ data: [
+      { ...base, sourceKey: 'complete-' + hash(JSON.stringify(['folder', mail.id])), kind: 'scan_receipt' },
+      { ...base, sourceKey: 'pdf:' + hash(statement), kind: 'pdf', billId: bill.id },
+    ] })
+    expect(await scan()).toMatchObject({ errors: [], newBills: [], reviewCount: 1 })
+    expect(await scan()).toMatchObject({ errors: [], newBills: [], reviewCount: 0 })
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries a parser service failure before offering an unidentified PDF for review', async () => {
+    const { scan, pending, fetch } = await mailbox('parser-service-retry', [message('65', ['Unidentified attachment'])])
+    const llm = await import('../llm-parser.js')
+    const provider = vi.spyOn(llm, 'getLlmProvider').mockResolvedValueOnce(llm.LlmProvider.Ollama)
+    const parse = vi.spyOn(llm, 'parseBillWithLLM').mockRejectedValueOnce(new Error('Connection timed out'))
+    try {
+      expect(await scan()).toMatchObject({ errors: [{ stage: 'parse_failed' }], reviewCount: 0 })
+      expect(await pending()).toHaveLength(0)
+      expect(await scan()).toMatchObject({ errors: [], reviewCount: 1 })
+      expect(await scan()).toMatchObject({ errors: [], reviewCount: 0 })
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally {
+      provider.mockRestore()
+      parse.mockRestore()
+    }
+  })
+
   it('processes later attachments and other periods, preserves per-PDF bytes and recognizes previously unseen UIDs', async () => {
     const a = pdfStatement(3600)
     const b = pdfStatement(3800, addDaysYMD(dueDate, 35))
@@ -129,7 +286,7 @@ describe('statement acquisition', () => {
   })
 
   it('stages unusually large new amounts for review while filing unrelated valid statements', async () => {
-    const { scan, pending } = await mailbox('unusual-amount', [message('10', [
+    const { scan, pending, fetch } = await mailbox('unusual-amount', [message('10', [
       pdfStatement(850000), pdfStatement(800, addDaysYMD(dueDate, 35)),
     ])])
     const result = await scan()
@@ -138,6 +295,7 @@ describe('statement acquisition', () => {
     expect(result.errors).toMatchObject([{ stage: 'sanity_check' }])
     expect((await pending())[0]).toMatchObject({ warning: '金額超出合理範圍', kind: 'pdf' })
     expect(await scan()).toMatchObject({ errors: [], newBills: [], reviewCount: 0 })
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it('discovers PDFs inside ZIPs with mixed-case filenames and keeps the configured fallback for a sole unlabeled PDF', async () => {

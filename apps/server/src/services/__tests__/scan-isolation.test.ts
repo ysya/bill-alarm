@@ -49,13 +49,9 @@ vi.mock('@/services/email/index.js', () => ({
   getEmailProviderFor: (owner: { id: string }) => emailProviders.get(owner.id) ?? null,
 }))
 
-// Bypass real mupdf PDF parsing (a heavy binary dependency unrelated to what
-// this file pins) the same way other tests bypass IMAP/LLM at their module
-// boundary: getPdfBuffers just forwards the attachment bytes, and
-// extractPdfText treats them as already-decoded UTF-8 text. The fake emails
-// below embed a parserConfig-matchable text directly as attachment.data.
-vi.mock('@/services/pdf-parser.js', () => ({
-  getPdfBuffers: vi.fn(async (attachments: { data: Buffer }[]) => attachments.map((a) => a.data)),
+// Fixtures carry decoded text in real attachment shapes.
+vi.mock('@/services/pdf-parser.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../pdf-parser.js')>(),
   extractPdfText: vi.fn(async (buf: Buffer) => buf.toString('utf-8')),
 }))
 
