@@ -13,11 +13,11 @@ describe('getHardcodedParser', () => {
 })
 
 describe('listParserCodes', () => {
-  it('lists all eight registered bank-specific parser codes (no generic)', () => {
+  it('lists all nine registered bank-specific parser codes (no generic)', () => {
     const codes = listParserCodes()
-    expect(codes).toHaveLength(8)
+    expect(codes).toHaveLength(9)
     expect(codes).toEqual(expect.arrayContaining([
-      'esun', 'yuanta', 'ctbc', 'taishin', 'sinopac', 'ubot', 'cathay', 'hsbc_tw',
+      'esun', 'yuanta', 'ctbc', 'taishin', 'sinopac', 'ubot', 'cathay', 'hsbc_tw', 'dbs',
     ]))
   })
 })

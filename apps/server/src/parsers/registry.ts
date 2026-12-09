@@ -7,6 +7,7 @@ import { sinopacParser } from './sinopac.js'
 import { ubotParser } from './ubot.js'
 import { cathayParser } from './cathay.js'
 import { hsbcTwParser } from './hsbc.js'
+import { dbsParser } from './dbs.js'
 
 const parsers = new Map<string, BillEmailParser>([
   [esunParser.bankCode, esunParser],
@@ -17,6 +18,7 @@ const parsers = new Map<string, BillEmailParser>([
   [ubotParser.bankCode, ubotParser],
   [cathayParser.bankCode, cathayParser],
   [hsbcTwParser.bankCode, hsbcTwParser],
+  [dbsParser.bankCode, dbsParser],
 ])
 
 /** Bank-specific parser only — null when the bank has none (no generic fallback). */

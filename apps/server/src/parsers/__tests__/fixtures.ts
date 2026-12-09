@@ -147,4 +147,31 @@ export const FIXTURES: Record<string, ParserFixture> = {
       amount: 33000, dueDate: '2026-04-15', minimumPayment: 3300, billingPeriod: '2026-04',
     },
   },
+
+  // 星展: 帳務明細 labels are images; values follow one per line —
+  // 結帳日, 繳款截止日, 信用額度, 預借現金額度, 帳單週期 (2 lines), 循環利率,
+  // then 上期應繳 / 繳款及調整 / 本期新增 / 本期應繳總額 / 最低應繳.
+  // billingPeriod from 「YYYY年MM月信用卡帳單」.
+  dbs: {
+    text: [
+      '2026年03月信用卡帳單',
+      '帳務明細 ________',
+      '2026/03/26',
+      '2026/04/13',
+      '100,000',
+      '10,000/100,000',
+      '2026/02/27',
+      '- 2026/03/26',
+      '9.99%至2026/05',
+      '5,000',
+      '4,000',
+      '12,000',
+      '13,000',
+      '1,300',
+    ].join('\n'),
+    expected: {
+      previousAmountDue: 5000, paymentsAndAdjustments: 4000, newCharges: 12000,
+      amount: 13000, dueDate: '2026-04-13', minimumPayment: 1300, billingPeriod: '2026-03',
+    },
+  },
 }

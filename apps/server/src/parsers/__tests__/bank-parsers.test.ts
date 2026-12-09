@@ -29,4 +29,14 @@ describe('hardcoded bank parsers', () => {
     expect(statementDetailsFrom(parser.parse(text))).toEqual({})
     expect(parser.parseStatementDetails?.('2026/04/15\n33,000\n2026\n04\n15\n,')).toBeNull()
   })
+
+  it('records a DBS overpayment statement as no-payment on its statement date', () => {
+    const text = FIXTURES.dbs.text
+      .replace('2026/04/13', '無需繳款')
+      .replace('5,000\n4,000\n12,000\n13,000\n1,300', '1,000\n3,000\n0\n-2,000〈溢繳〉\n0')
+    expect(getHardcodedParser('dbs')!.parse(text)).toEqual({
+      previousAmountDue: 1000, paymentsAndAdjustments: 3000, newCharges: 0,
+      amount: -2000, minimumPayment: undefined, dueDate: '2026-03-26', billingPeriod: '2026-03',
+    })
+  })
 })
