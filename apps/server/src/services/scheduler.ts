@@ -7,7 +7,14 @@ import { getSetting, setSetting, KEYS } from './settings.js'
 
 const DEFAULT_SCAN_INTERVAL = 24 // hours
 
-async function shouldScan(): Promise<boolean> {
+// The hourly cron fires at :00 but never at exactly the same millisecond, and
+// the previous run's timestamp lands a little after its own tick. Comparing the
+// raw elapsed time against the interval therefore skipped every other due tick
+// ("every 1 hour" scanned every 2 hours; "every 24 hours" drifted an hour a
+// day). Allow a few minutes of slack so each due tick actually runs.
+const TICK_SLACK_MS = 5 * 60 * 1000
+
+export async function shouldScan(now: Date = new Date()): Promise<boolean> {
   const intervalStr = await getSetting(KEYS.SCAN_INTERVAL)
   const interval = intervalStr != null ? parseInt(intervalStr) : DEFAULT_SCAN_INTERVAL
 
@@ -20,10 +27,10 @@ async function shouldScan(): Promise<boolean> {
   const lastStr = await getSetting(KEYS.LAST_SCAN_AT)
   if (!lastStr) return true
 
-  const elapsed = Date.now() - new Date(lastStr).getTime()
+  const elapsed = now.getTime() - new Date(lastStr).getTime()
   const intervalMs = interval * 60 * 60 * 1000
 
-  if (elapsed < intervalMs) {
+  if (elapsed < intervalMs - TICK_SLACK_MS) {
     logger.debug({ hoursRemaining: ((intervalMs - elapsed) / 3600000).toFixed(1) }, 'Scan interval not reached, skipping')
     return false
   }
@@ -42,7 +49,10 @@ export async function listScannableUsers() {
 export function startScheduler() {
   // Check every hour whether it's time to scan emails
   cron.schedule('0 * * * *', async () => {
-    if (!(await shouldScan())) return
+    // Record the tick time, not the finish time: a long multi-user scan must
+    // not push the next run back by its own duration.
+    const tickAt = new Date()
+    if (!(await shouldScan(tickAt))) return
 
     const users = await listScannableUsers()
     if (users.length === 0) return
@@ -82,8 +92,8 @@ export function startScheduler() {
         logger.error({ user: user.username, err }, 'Email scan failed for user')
       }
     }
-    await setSetting(KEYS.LAST_SCAN_AT, new Date().toISOString())
-  }, { timezone: 'Asia/Taipei' })
+    await setSetting(KEYS.LAST_SCAN_AT, tickAt.toISOString())
+  }, { timezone: 'Asia/Taipei', noOverlap: true })
 
   // Process reminders every 15 minutes (honors each user's remindTime)
   cron.schedule('*/15 * * * *', async () => {
