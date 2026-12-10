@@ -168,6 +168,12 @@ model User {
   imapPort          Int?
   imapUser          String?
   imapPassword      String?
+  // Mailbox health, maintained by scans (services/mailbox-health.ts)
+  mailboxFailingSince DateTime?
+  mailboxLastError  String?
+  mailboxAuthFailed Boolean            @default(false)
+  mailboxAlertedAt  DateTime?
+  mailboxLastOkAt   DateTime?
   icsFeedToken      String?            @unique
   deletedAt         DateTime?
   createdAt         DateTime           @default(now())

@@ -13,7 +13,8 @@ Gmail scans cover both inbox and archived messages through the All Mail folder, 
 - **Statement import** - Scans PDF and ZIP attachments, extracts labeled amounts and dates from email bodies, and queues statement-link notices for manual entry or PDF upload. Review corrected statements side by side before applying them.
 - **Statement breakdown** - Supported bank formats also show previous balances, payments, new charges, interest, or late fees. Existing bills with a saved PDF can recover these fields from the bill detail page.
 - **Manual auto-debit tracking** - Mark a transfer when you fund the debit account and confirm settlement after checking your bank. The dashboard totals what each account still needs, including any increase since the transfer.
-- **Payment reminders** - Telegram notifications and a personal ICS calendar feed cover upcoming due dates. Enable debit confirmation reminders to get a prompt after a funded bill's due date. Set `APP_BASE_URL` to your public app URL for bill links in reminders.
+- **Mailbox health alerts** - If a scheduled scan cannot log in (for example after a Google password change revokes your App Password), you get one Telegram alert and the dashboard shows a warning until the mailbox works again.
+- **Payment reminders** - Telegram notifications and a personal ICS calendar feed cover upcoming due dates. Calendar alarms follow your reminder days and time. Enable debit confirmation reminders to get a prompt after a funded bill's due date. Set `APP_BASE_URL` to your public app URL for bill links in reminders.
 - **Multi-bank support** - Plugin-based parser system, easy to add new banks
 - **LLM fallback** - Supports Gemini, OpenAI, or Ollama (configurable) to parse bills when regex patterns fail
 
@@ -77,11 +78,21 @@ docker compose pull && docker compose up -d
 
 升級至多使用者版本時，不需強制重新登入。現有的管理員帳號會自動繼承所有已設定的帳單、銀行和日曆 URL，無需重新設定。若 `TELEGRAM_CHAT_ID` 環境變數曾用於設定通知，該變數不再被讀取，請升級後透過 設定 → 帳號 → Telegram 通知 重新綁定。
 
-#### `ENCRYPTION_KEY`（選用）
+#### `ENCRYPTION_KEY`（選用，建議設定）
+
+可用 `openssl rand -base64 32` 產生一把，寫進 `.env`（`.env.example` 已列出這個欄位）。
 
 設定後，信箱密碼（IMAP password）、銀行 PDF 密碼、LLM API Key 等機敏欄位會以 AES-256-GCM 加密後存入 SQLite（實作見 `apps/server/src/services/secrets.ts`）。不設定時這些欄位以明碼儲存——對有 Cloudflare Access 等前置防護的單機家用環境，這是可接受的取捨。
 
 **⚠️ 重要警告**：一旦設定過 `ENCRYPTION_KEY` 並存入加密資料後，**更換或遺失這把金鑰會讓所有已加密的值永久無法還原**（目前沒有金鑰輪替 / 重新加密機制）。請務必妥善備份 `ENCRYPTION_KEY`；已有加密資料後不要隨意變更它。
+
+#### `IMAP_ALLOW_PRIVATE_HOSTS`（選用）
+
+預設只允許連到公開網路上的 IMAP 主機（連接埠 993 或 143），避免成員用「測試連線」探測內網服務。若確實要連本機或區網的 IMAP（例如 mail bridge），設定 `IMAP_ALLOW_PRIVATE_HOSTS=true`。
+
+#### 由環境變數控制的設定
+
+`TELEGRAM_BOT_TOKEN`、`LLM_PROVIDER`、`GEMINI_API_KEY` 等設定若在 `.env` 中有值，會覆蓋設定頁的值。設定頁會把這些欄位標示為唯讀，要修改請改 `.env` 後重新啟動容器。
 
 #### `TZ`
 

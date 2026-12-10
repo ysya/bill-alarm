@@ -47,6 +47,23 @@ describe('onboarding-status', () => {
       hasActiveBank: false,
       botConfigured: false,
       telegramBound: false,
+      mailbox: { failingSince: null, lastError: null, authFailed: false, lastOkAt: null },
+    })
+  })
+
+  it('exposes mailbox failure state so the dashboard can warn instead of showing "all clear"', async () => {
+    const bossUser = await prisma.user.findUnique({ where: { username: 'boss' } })
+    const since = new Date('2026-12-01T00:00:00Z')
+    await prisma.user.update({
+      where: { id: bossUser!.id },
+      data: { mailboxFailingSince: since, mailboxLastError: '信箱拒絕登入', mailboxAuthFailed: true },
+    })
+    expect((await statusFor(boss)).mailbox).toEqual({
+      failingSince: since.toISOString(), lastError: '信箱拒絕登入', authFailed: true, lastOkAt: null,
+    })
+    await prisma.user.update({
+      where: { id: bossUser!.id },
+      data: { mailboxFailingSince: null, mailboxLastError: null, mailboxAuthFailed: false },
     })
   })
 

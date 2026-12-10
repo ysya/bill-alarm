@@ -17,7 +17,13 @@ const props = defineProps<{
   }
   gemini: { isConfigured: boolean }
   openai: { isConfigured: boolean }
+  /** Env var names overriding settings; their fields are read-only here. */
+  envLocked?: string[]
 }>()
+
+const locked = (env: string) => props.envLocked?.includes(env) ?? false
+const LLM_ENVS = ['LLM_PROVIDER', 'GEMINI_API_KEY', 'GEMINI_MODEL', 'OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_BASE_URL', 'OLLAMA_BASE_URL', 'OLLAMA_MODEL']
+const lockedHere = computed(() => LLM_ENVS.filter(locked))
 
 const emit = defineEmits<{ refresh: [] }>()
 
@@ -109,6 +115,8 @@ async function handleTest() {
       帳單 PDF 自動解析（LLM 優先），或於帳單詳情頁按「AI 重新解析」。關閉則完全不載入模型。
     </p>
 
+    <SettingsEnvLockedNote :names="lockedHere" />
+
     <Alert
       v-if="(llm.provider === 'gemini' && !gemini.isConfigured) || (llm.provider === 'openai' && !openai.isConfigured)"
       variant="destructive"
@@ -121,7 +129,10 @@ async function handleTest() {
     <!-- Provider selector -->
     <div class="space-y-2">
       <Label>使用哪個 Provider</Label>
-      <Select v-model="form.provider">
+      <Select
+        v-model="form.provider"
+        :disabled="locked('LLM_PROVIDER')"
+      >
         <SelectTrigger>
           <SelectValue />
         </SelectTrigger>
@@ -158,6 +169,7 @@ async function handleTest() {
         <div class="relative">
           <Input
             v-model="form.geminiApiKey"
+            :disabled="locked('GEMINI_API_KEY')"
             :type="showGeminiKey ? 'text' : 'password'"
             :placeholder="gemini.isConfigured ? '輸入新的 API Key 以覆蓋' : 'AIzaSy...'"
             class="pr-10"
@@ -189,6 +201,7 @@ async function handleTest() {
         <Label class="text-xs">Model</Label>
         <Input
           v-model="form.geminiModel"
+          :disabled="locked('GEMINI_MODEL')"
           placeholder="gemini-2.5-flash"
           class="font-mono text-sm"
         />
@@ -221,6 +234,7 @@ async function handleTest() {
         <div class="relative">
           <Input
             v-model="form.openaiApiKey"
+            :disabled="locked('OPENAI_API_KEY')"
             :type="showOpenAIKey ? 'text' : 'password'"
             :placeholder="openai.isConfigured ? '輸入新的 API Key 以覆蓋' : 'sk-...'"
             class="pr-10"
@@ -252,6 +266,7 @@ async function handleTest() {
         <Label class="text-xs">Model</Label>
         <Input
           v-model="form.openaiModel"
+          :disabled="locked('OPENAI_MODEL')"
           placeholder="gpt-4o-mini"
           class="font-mono text-sm"
         />
@@ -266,6 +281,7 @@ async function handleTest() {
         <Label class="text-xs">Base URL</Label>
         <Input
           v-model="form.openaiBaseUrl"
+          :disabled="locked('OPENAI_BASE_URL')"
           placeholder="https://api.openai.com/v1"
           class="font-mono text-sm"
         />
@@ -284,6 +300,7 @@ async function handleTest() {
         <Label class="text-xs">Ollama Base URL</Label>
         <Input
           v-model="form.ollamaBaseUrl"
+          :disabled="locked('OLLAMA_BASE_URL')"
           placeholder="http://ollama:11434"
           class="font-mono text-sm"
         />
@@ -295,6 +312,7 @@ async function handleTest() {
         <Label class="text-xs">Model</Label>
         <Input
           v-model="form.ollamaModel"
+          :disabled="locked('OLLAMA_MODEL')"
           placeholder="qwen2.5:1.5b"
           class="font-mono text-sm"
         />

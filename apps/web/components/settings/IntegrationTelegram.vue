@@ -2,9 +2,13 @@
 import { CheckCircle, ChevronDown, ChevronUp } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 
-defineProps<{
+const props = defineProps<{
   status: { isConfigured: boolean, boundCount: number }
+  /** Env var names overriding settings; TELEGRAM_BOT_TOKEN makes the token read-only. */
+  envLocked?: string[]
 }>()
+
+const tokenLocked = computed(() => props.envLocked?.includes('TELEGRAM_BOT_TOKEN') ?? false)
 
 const emit = defineEmits<{ refresh: [] }>()
 
@@ -79,7 +83,11 @@ async function handleSave() {
       >
         目前沒有任何使用者綁定，通知不會發送。請到「通知」區綁定 Telegram。
       </p>
-      <div class="flex gap-2">
+      <SettingsEnvLockedNote :names="tokenLocked ? ['TELEGRAM_BOT_TOKEN'] : []" />
+      <div
+        v-if="!tokenLocked"
+        class="flex gap-2"
+      >
         <Button
           size="sm"
           variant="ghost"
@@ -94,7 +102,7 @@ async function handleSave() {
       </div>
 
       <form
-        v-if="showEditForm"
+        v-if="showEditForm && !tokenLocked"
         class="space-y-3 rounded-lg border border-border p-3"
         @submit.prevent="handleSave"
       >

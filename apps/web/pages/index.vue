@@ -12,6 +12,11 @@
       </p>
     </div>
 
+    <MailboxHealthBanner
+      v-if="mailboxHealth"
+      :health="mailboxHealth"
+    />
+
     <Card v-if="summary">
       <CardContent class="grid gap-4 p-4 sm:grid-cols-2 sm:items-center sm:p-6">
         <NuxtLink
@@ -99,6 +104,16 @@
             to="/bills/import"
             class="underline"
           >自行匯入 PDF</NuxtLink>。
+        </CardContent>
+      </Card>
+
+      <!-- 零未繳但信箱壞了：不能說「都處理完了」 -->
+      <Card
+        v-else-if="mailboxFailing && summary.pendingCount === 0 && !summary.pendingImportCount"
+        class="py-8"
+      >
+        <CardContent class="text-center text-sm text-muted-foreground">
+          目前沒有已收到的未繳帳單。信箱恢復連線前，新帳單不會出現在這裡。
         </CardContent>
       </Card>
 
@@ -265,7 +280,7 @@
 <script setup lang="ts">
 import { toast } from 'vue-sonner'
 import { CircleCheck, ChevronRight } from 'lucide-vue-next'
-import type { MonthlySummaryDTO } from '@bill-alarm/shared/types'
+import type { MailboxHealthDTO, MonthlySummaryDTO } from '@bill-alarm/shared/types'
 import { formatAmount } from '@bill-alarm/shared/format'
 import { formatYMD } from '@bill-alarm/shared/date'
 
@@ -341,13 +356,21 @@ watch(selectedMonth, fetchData)
 const { onComplete } = useScanEvents()
 onComplete.value = () => {
   fetchData()
+  fetchOnboarding().catch(() => {})
 }
 
 const emailConfigured = ref(true) // 防閃：抓到狀態前先當 true，避免誤現引導文案
+const mailboxHealth = ref<MailboxHealthDTO | null>(null)
+const mailboxFailing = computed(() => !!mailboxHealth.value?.failingSince)
+async function fetchOnboarding() {
+  const status = await useSettingsApi().getOnboardingStatus()
+  emailConfigured.value = status.emailConfigured
+  mailboxHealth.value = status.emailConfigured ? status.mailbox : null
+}
 onMounted(async () => {
   fetchData()
   try {
-    emailConfigured.value = (await useSettingsApi().getOnboardingStatus()).emailConfigured
+    await fetchOnboarding()
   }
   catch {
     // leave true — never block the overview on this hint

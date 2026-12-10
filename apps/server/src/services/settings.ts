@@ -39,6 +39,15 @@ const ENV_MAP: Record<string, string> = {
   [KEYS.APP_BASE_URL]: 'APP_BASE_URL',
 }
 
+/** Settings currently overridden by an environment variable, as { key, env }.
+ *  getSetting() never reads the DB for these, so the admin UI must show them
+ *  read-only and the config routes must refuse to write them. */
+export function envLockedSettings(): { key: string; env: string }[] {
+  return Object.entries(ENV_MAP)
+    .filter(([, env]) => !!process.env[env])
+    .map(([key, env]) => ({ key, env }))
+}
+
 // Keys whose DB-stored value is a genuine secret and should be encrypted at
 // rest (see services/secrets.ts). Env-sourced values (ENV_MAP above) are
 // NEVER encrypted — getSetting returns them before ever touching the DB or
@@ -75,19 +84,16 @@ export async function deleteSetting(key: string): Promise<void> {
   await prisma.setting.deleteMany({ where: { key } })
 }
 
-export function billDetailUrl(baseUrl: string | null, id: string): string | undefined {
+/** Absolute link to an app page, or undefined when APP_BASE_URL is unusable. */
+export function appPageUrl(baseUrl: string | null, pagePath: string): string | undefined {
   const url = baseUrl ? URL.parse(baseUrl) : null
   if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) return
-  url.pathname = `${url.pathname.replace(/\/$/, '')}/bills/${encodeURIComponent(id)}`
+  url.pathname = `${url.pathname.replace(/\/$/, '')}${pagePath}`
   url.search = ''
   url.hash = ''
   return url.href
 }
 
-export async function getMultiple(keys: string[]): Promise<Record<string, string | null>> {
-  const result: Record<string, string | null> = {}
-  for (const key of keys) {
-    result[key] = await getSetting(key)
-  }
-  return result
+export function billDetailUrl(baseUrl: string | null, id: string): string | undefined {
+  return appPageUrl(baseUrl, `/bills/${encodeURIComponent(id)}`)
 }

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { ImapFlow, type ImapFlowOptions, type MailboxLockObject, type SearchObject } from 'imapflow'
 import { simpleParser } from 'mailparser'
 import { getSetting, KEYS } from '@/services/settings.js'
+import { describeMailboxError } from '../errors.js'
 import type {
   EmailProvider,
   EmailMessage,
@@ -51,7 +52,7 @@ export class GmailImapProvider implements EmailProvider {
       await client.connect()
       return { ok: true, email: this.config.user }
     } catch (e) {
-      return { ok: false, error: (e as Error).message }
+      return { ok: false, error: describeMailboxError(e).reason }
     } finally {
       try { await client.logout() } catch { /* ignore */ }
     }

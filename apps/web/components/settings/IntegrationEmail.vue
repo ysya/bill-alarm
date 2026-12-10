@@ -23,6 +23,9 @@ const submitting = ref(false)
 const testing = ref(false)
 const testResult = ref<{ ok: boolean, message: string } | null>(null)
 const showCredentials = ref(props.editCredentials ?? false)
+const lastOkText = computed(() => props.email.health?.lastOkAt
+  ? new Date(props.email.health.lastOkAt).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  : null)
 const helpDialogOpen = ref(false)
 
 watch(() => props.email, (v) => {
@@ -227,6 +230,12 @@ async function handleSaveCredentials() {
           <ChevronDown class="ml-1 h-4 w-4" />
         </Button>
       </div>
+      <p
+        v-if="lastOkText"
+        class="text-xs text-muted-foreground"
+      >
+        上次成功讀取信箱：{{ lastOkText }}
+      </p>
       <!-- 連線失敗時也要能進表單修正 -->
       <div
         v-if="!email.connected"
@@ -306,6 +315,10 @@ async function handleSaveCredentials() {
             <p>
               <span class="font-medium">看不到 App Password 選項？</span>
               代表還沒開兩階段驗證，或你的帳戶被組織限制（例如公司 Google Workspace 鎖了）。
+            </p>
+            <p>
+              <span class="font-medium">突然連不上？</span>
+              修改 Google 帳號密碼後，所有 App Password 都會被 Google 撤銷，需要重新產生一組並在這裡更新。排程掃描遇到這種情況會透過 Telegram 通知你。
             </p>
             <p>
               <span class="font-medium">想撤銷？</span>

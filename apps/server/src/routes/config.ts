@@ -1,17 +1,28 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
-import { getSetting, setSetting, KEYS } from '@/services/settings.js'
+import { getSetting, setSetting, envLockedSettings, KEYS } from '@/services/settings.js'
 import { LlmProvider } from '@/services/llm-parser.js'
 import prisma from '@/prisma.js'
 import { adminOnly } from '@/middleware/admin-only.js'
 
 const app = new Hono()
 
+/** A write to an env-overridden key would be stored but never read back
+ *  (getSetting prefers env), so refuse it instead of silently doing nothing. */
+function rejectEnvLocked(c: Context, keys: string[]) {
+  const locked = envLockedSettings().filter(l => keys.includes(l.key))
+  if (locked.length === 0) return null
+  const envs = locked.map(l => l.env).join('、')
+  return c.json({ error: `此設定由環境變數 ${envs} 控制，請修改 .env 後重新啟動` }, 409)
+}
+
 // Save Telegram config (bot token only; chat ids live on users now)
 app.post('/telegram', adminOnly, zValidator('json', z.object({
   botToken: z.string().min(1),
 })), async (c) => {
+  const locked = rejectEnvLocked(c, [KEYS.TELEGRAM_BOT_TOKEN])
+  if (locked) return locked
   await setSetting(KEYS.TELEGRAM_BOT_TOKEN, c.req.valid('json').botToken)
   return c.json({ success: true })
 })
@@ -31,11 +42,15 @@ app.post('/scan', adminOnly, zValidator('json', z.object({
 
 // LLM API key shortcuts
 app.post('/gemini', adminOnly, zValidator('json', z.object({ apiKey: z.string().min(1) })), async (c) => {
+  const locked = rejectEnvLocked(c, [KEYS.GEMINI_API_KEY])
+  if (locked) return locked
   await setSetting(KEYS.GEMINI_API_KEY, c.req.valid('json').apiKey)
   return c.json({ success: true })
 })
 
 app.post('/openai', adminOnly, zValidator('json', z.object({ apiKey: z.string().min(1) })), async (c) => {
+  const locked = rejectEnvLocked(c, [KEYS.OPENAI_API_KEY])
+  if (locked) return locked
   await setSetting(KEYS.OPENAI_API_KEY, c.req.valid('json').apiKey)
   return c.json({ success: true })
 })
@@ -49,12 +64,21 @@ app.post('/llm', adminOnly, zValidator('json', z.object({
   ollamaModel: z.string().min(1).optional(),
 })), async (c) => {
   const { provider, geminiModel, openaiModel, openaiBaseUrl, ollamaBaseUrl, ollamaModel } = c.req.valid('json')
-  await setSetting(KEYS.LLM_PROVIDER, provider)
-  if (geminiModel) await setSetting(KEYS.GEMINI_MODEL, geminiModel)
-  if (openaiModel) await setSetting(KEYS.OPENAI_MODEL, openaiModel)
-  if (openaiBaseUrl) await setSetting(KEYS.OPENAI_BASE_URL, openaiBaseUrl)
-  if (ollamaBaseUrl) await setSetting(KEYS.OLLAMA_BASE_URL, ollamaBaseUrl)
-  if (ollamaModel) await setSetting(KEYS.OLLAMA_MODEL, ollamaModel)
+  const submitted: [string, string | undefined][] = [
+    [KEYS.LLM_PROVIDER, provider],
+    [KEYS.GEMINI_MODEL, geminiModel],
+    [KEYS.OPENAI_MODEL, openaiModel],
+    [KEYS.OPENAI_BASE_URL, openaiBaseUrl],
+    [KEYS.OLLAMA_BASE_URL, ollamaBaseUrl],
+    [KEYS.OLLAMA_MODEL, ollamaModel],
+  ]
+  // The form always posts every field. An env-locked field that comes back
+  // unchanged is fine to ignore; only an attempt to change one is refused.
+  const lockedEnv = new Map(envLockedSettings().map(l => [l.key, l.env]))
+  const writes = submitted.filter(([key, value]) => value && !(lockedEnv.has(key) && process.env[lockedEnv.get(key)!] === value))
+  const locked = rejectEnvLocked(c, writes.map(([key]) => key))
+  if (locked) return locked
+  for (const [key, value] of writes) await setSetting(key, value!)
   return c.json({ success: true })
 })
 
@@ -74,6 +98,8 @@ app.get('/status', adminOnly, async (c) => {
   ])
 
   return c.json({
+    // Env var names that override the matching settings below (read-only in the UI).
+    envLocked: envLockedSettings().map(l => l.env),
     telegram: {
       isConfigured: !!botToken,
       boundCount: await prisma.user.count({ where: { telegramChatId: { not: null } } }),

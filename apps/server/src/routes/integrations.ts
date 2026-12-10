@@ -2,6 +2,8 @@ import { Hono } from 'hono'
 import { verifyConnectionFor } from '@/services/email/index.js'
 import prisma from '@/prisma.js'
 import { sendTestMessage, isConfigured as telegramConfigured } from '@/services/telegram.js'
+import { mailboxHealthOf } from '@/services/mailbox-health.js'
+import type { OnboardingStatusDTO } from '@bill-alarm/shared/types'
 import { getAuthUser } from './auth.js'
 
 const app = new Hono()
@@ -24,15 +26,16 @@ app.post('/telegram/test', async (c) => {
 // know whether binding can work at all); the rest is self-scoped.
 app.get('/onboarding-status', async (c) => {
   const me = await currentUser(c)
-  const hasActiveBank = me
-    ? (await prisma.bank.count({ where: { userId: me.id, isActive: true } })) > 0
-    : false
-  return c.json({
-    emailConfigured: !!(me?.imapUser && me?.imapPassword),
+  if (!me) return c.json({ error: 'unauthorized' }, 401)
+  const hasActiveBank = (await prisma.bank.count({ where: { userId: me.id, isActive: true } })) > 0
+  const status: OnboardingStatusDTO = {
+    emailConfigured: !!(me.imapUser && me.imapPassword),
     hasActiveBank,
     botConfigured: await telegramConfigured(),
-    telegramBound: !!me?.telegramChatId,
-  })
+    telegramBound: !!me.telegramChatId,
+    mailbox: mailboxHealthOf(me),
+  }
+  return c.json(status)
 })
 
 // Integration status overview

@@ -242,6 +242,7 @@ watch(isAdmin, (admin) => {
             :llm="configStatus.llm"
             :gemini="configStatus.gemini"
             :openai="configStatus.openai"
+            :env-locked="configStatus.envLocked"
             @refresh="fetchAdminData"
           />
         </SettingsCard>
@@ -253,6 +254,7 @@ watch(isAdmin, (admin) => {
         >
           <SettingsIntegrationTelegram
             :status="configStatus.telegram"
+            :env-locked="configStatus.envLocked"
             @refresh="fetchAdminData"
           />
         </SettingsCard>

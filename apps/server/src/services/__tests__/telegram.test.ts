@@ -71,6 +71,19 @@ describe('sendNewBillAlert', () => {
     return { bank, bill }
   }
 
+  it('escapes HTML in the bank name and warning (Telegram rejects the whole message otherwise)', async () => {
+    await setSetting(KEYS.TELEGRAM_BOT_TOKEN, 'tok')
+    const { bank, bill } = await seedBankBill()
+    const odd = await prisma.bank.update({ where: { id: bank.id }, data: { name: 'A&B <卡>' } })
+    fetchMock.mockResolvedValue(okResponse({ ok: true }))
+
+    await telegram.sendNewBillAlert(bill, odd, '金額 > 500000')
+
+    const text = JSON.parse(fetchMock.mock.calls[0][1].body).text
+    expect(text).toContain('🏦 A&amp;B &lt;卡&gt;')
+    expect(text).toContain('金額 &gt; 500000')
+  })
+
   it('no warning: message is byte-identical to the existing (pre-change) format', async () => {
     await setSetting(KEYS.TELEGRAM_BOT_TOKEN, 'tok')
     const { bank, bill } = await seedBankBill()
