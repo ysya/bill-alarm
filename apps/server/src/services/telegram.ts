@@ -198,7 +198,7 @@ export async function sendMailboxFailureAlert(userId: string, opts: { auth: bool
     '<b>⚠️ 信箱無法連線，帳單掃描已暫停</b>',
     '',
     opts.auth
-      ? '信箱拒絕登入。若使用 Gmail App Password，修改 Google 密碼後所有 App Password 都會失效，請重新產生並到設定頁更新。'
+      ? '信箱拒絕登入。若使用 Gmail App Password，修改 Google 密碼後所有 App Password 都會失效，請重新產生並到設定頁更新；若使用 Google 授權，請重新連結 Google 帳號。'
       : '排程掃描已連續失敗一段時間，新的帳單可能沒有被收進來。',
     '',
     `錯誤：<code>${escapeHtml(opts.reason.slice(0, 300))}</code>`,

@@ -8,6 +8,9 @@ import { LLM_PROVIDER_LABELS } from '~/types/settings'
 
 const settingsApi = useSettingsApi()
 const route = useRoute()
+const router = useRouter()
+// Returning from Google's consent screen: open the mailbox card on the result.
+const oauthReturn = typeof route.query.mailbox === 'string' || typeof route.query.mailbox_error === 'string'
 const editingEmail = ref(route.query.edit === 'email')
 const { me, isAdmin, logout } = useAuth()
 
@@ -26,7 +29,8 @@ const emailCardStatus = computed<{ status: CardStatus, text: string }>(() => {
   const e = emailStatus.value
   if (!e?.hasCredentials) return { status: 'unset', text: '未設定' }
   if (e.connected === undefined) return { status: 'unset', text: '尚未測試' }
-  return e.connected ? { status: 'ok', text: '已連線' } : { status: 'error', text: '連線失敗' }
+  const via = e.provider === 'gmail-oauth' ? 'Google 授權' : 'App Password'
+  return e.connected ? { status: 'ok', text: `已連線・${via}` } : { status: 'error', text: '連線失敗' }
 })
 
 const telegramStatus = computed<{ status: CardStatus, text: string }>(() =>
@@ -74,7 +78,12 @@ async function fetchAdminData() {
   }
 }
 
-onMounted(fetchSelfData)
+onMounted(() => {
+  if (route.query.mailbox === 'google-connected') toast.success('已連結 Google 帳號', { description: '之後的掃描會透過 Google 授權讀取 Gmail。' })
+  else if (typeof route.query.mailbox_error === 'string') toast.error('Google 授權失敗', { description: route.query.mailbox_error })
+  if (oauthReturn) router.replace({ query: {}, hash: route.hash })
+  fetchSelfData()
+})
 const adminDataFetched = ref(false)
 watch(isAdmin, (admin) => {
   if (admin && !adminDataFetched.value) {
@@ -163,8 +172,8 @@ watch(isAdmin, (admin) => {
         <SettingsCard
           v-if="emailStatus"
           :icon="Mail"
-          title="信箱授權（IMAP）"
-          :default-open="editingEmail"
+          title="信箱授權"
+          :default-open="editingEmail || oauthReturn"
           :status="emailCardStatus.status"
           :status-text="emailCardStatus.text"
         >

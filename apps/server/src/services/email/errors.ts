@@ -38,7 +38,7 @@ export function describeMailboxError(e: unknown): MailboxFailure {
   if (isMailboxAuthError(e)) {
     return {
       auth: true,
-      reason: `信箱拒絕登入（${text}）。若使用 Gmail App Password：修改 Google 密碼後所有 App Password 都會失效，請重新產生後到設定頁更新。`,
+      reason: `信箱拒絕登入（${text}）。若使用 Gmail App Password：修改 Google 密碼後所有 App Password 都會失效，請重新產生後到設定頁更新；若使用 Google 授權，請到設定頁重新連結。`,
     }
   }
   return { auth: false, reason: `信箱連線失敗：${text}` }

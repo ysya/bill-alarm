@@ -51,6 +51,13 @@ export function useSettingsApi() {
         password: data.password,
       }),
 
+    // Google OAuth (read-only Gmail API). Returns Google's consent URL to navigate to.
+    startGoogleOAuth: (client?: { clientId: string, clientSecret: string }) =>
+      post<{ authUrl: string }>('/email/oauth/start', client ?? {}),
+    disconnectGoogle: () => del<{ success: boolean }>('/email/oauth'),
+    switchMailboxProvider: (provider: 'imap' | 'gmail-oauth') =>
+      post<{ success: boolean }>('/email/provider', { provider }),
+
     // Default is a cheap DB-only read; pass verify=true to also probe the live
     // IMAP connection (adds connected/message/email, costs a real round-trip).
     getEmailStatus: (verify = false) => get<EmailStatus>(`/email/status${verify ? '?verify=1' : ''}`),

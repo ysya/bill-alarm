@@ -41,7 +41,13 @@ export async function shouldScan(now: Date = new Date()): Promise<boolean> {
 /** Users whose mailbox is configured and who are not deactivated. */
 export async function listScannableUsers() {
   return prisma.user.findMany({
-    where: { deletedAt: null, imapUser: { not: null }, imapPassword: { not: null } },
+    where: {
+      deletedAt: null,
+      OR: [
+        { mailboxProvider: 'imap', imapUser: { not: null }, imapPassword: { not: null } },
+        { mailboxProvider: 'gmail-oauth', googleRefreshToken: { not: null } },
+      ],
+    },
     orderBy: { createdAt: 'asc' },
   })
 }

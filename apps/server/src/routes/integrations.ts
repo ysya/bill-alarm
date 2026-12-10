@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { verifyConnectionFor } from '@/services/email/index.js'
+import { mailboxConfigured, verifyConnectionFor } from '@/services/email/index.js'
 import prisma from '@/prisma.js'
 import { sendTestMessage, isConfigured as telegramConfigured } from '@/services/telegram.js'
 import { mailboxHealthOf } from '@/services/mailbox-health.js'
@@ -29,7 +29,7 @@ app.get('/onboarding-status', async (c) => {
   if (!me) return c.json({ error: 'unauthorized' }, 401)
   const hasActiveBank = (await prisma.bank.count({ where: { userId: me.id, isActive: true } })) > 0
   const status: OnboardingStatusDTO = {
-    emailConfigured: !!(me.imapUser && me.imapPassword),
+    emailConfigured: mailboxConfigured(me),
     hasActiveBank,
     botConfigured: await telegramConfigured(),
     telegramBound: !!me.telegramChatId,
@@ -41,7 +41,7 @@ app.get('/onboarding-status', async (c) => {
 // Integration status overview
 app.get('/integrations/status', async (c) => {
   const me = await currentUser(c)
-  const email = (me?.imapUser && me?.imapPassword)
+  const email = me && mailboxConfigured(me)
     ? await verifyConnectionFor(me)
     : { connected: false, message: '信箱尚未設定' }
   return c.json({

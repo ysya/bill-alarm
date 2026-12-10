@@ -25,7 +25,7 @@ export interface RetryTarget {
 }
 
 export function retryTargetFor(error: LoggedScanError): RetryTarget | undefined {
-  if (!error.msgId || !/^(?:gmail-all:)?[1-9]\d{0,9}$/.test(error.msgId) || !error.mailboxKey) return
+  if (!error.msgId || !/^(?:(?:gmail-all:)?[1-9]\d{0,9}|gmail-api:[0-9a-f]{1,32})$/i.test(error.msgId) || !error.mailboxKey) return
   if (!['email_fetch', 'pdf_password', 'pdf_extract', 'parse_failed', 'unexpected'].includes(error.stage)) return
   return { msgId: error.msgId, mailboxKey: error.mailboxKey, bankId: error.bankId }
 }
@@ -72,7 +72,7 @@ export async function scanAndProcessEmails(user: ScanUser, callbacks?: ScanCallb
   if (!provider) {
     result.errors.push({
       stage: 'email_search',
-      reason: '信箱未設定（請至設定頁填入 IMAP 帳密）',
+      reason: '信箱未設定（請至設定頁連結 Gmail 或填入 IMAP 帳密）',
     })
     callbacks?.onStart?.(0)
     return result

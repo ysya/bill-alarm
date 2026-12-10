@@ -23,6 +23,30 @@ const submitting = ref(false)
 const testing = ref(false)
 const testResult = ref<{ ok: boolean, message: string } | null>(null)
 const showCredentials = ref(props.editCredentials ?? false)
+
+const MODES = [
+  { value: 'imap', label: 'App Password（IMAP）' },
+  { value: 'gmail-oauth', label: 'Google 授權（唯讀）' },
+] as const
+const mode = ref<'imap' | 'gmail-oauth'>(props.email.provider)
+watch(() => props.email.provider, (p) => {
+  mode.value = p
+})
+
+async function handleUseImap() {
+  submitting.value = true
+  try {
+    await settingsApi.switchMailboxProvider('imap')
+    toast.success('已改用 App Password 掃描信箱')
+    emit('refresh')
+  }
+  catch (e) {
+    toast.error('切換失敗', { description: String(e) })
+  }
+  finally {
+    submitting.value = false
+  }
+}
 const lastOkText = computed(() => props.email.health?.lastOkAt
   ? new Date(props.email.health.lastOkAt).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
   : null)
@@ -87,11 +111,34 @@ async function handleSaveCredentials() {
 
 <template>
   <div class="space-y-3">
+    <!-- Two ways in; both can be stored, one is active for scans. -->
+    <div class="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1 text-xs">
+      <button
+        v-for="opt in MODES"
+        :key="opt.value"
+        type="button"
+        class="rounded-md px-2 py-1.5 font-medium transition-colors"
+        :class="mode === opt.value ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'"
+        @click="mode = opt.value"
+      >
+        {{ opt.label }}<span
+          v-if="email.provider === opt.value && email.hasCredentials"
+          class="ml-1 text-green-600"
+        >・使用中</span>
+      </button>
+    </div>
+
+    <SettingsGoogleOAuthPanel
+      v-if="mode === 'gmail-oauth'"
+      :email="email"
+      @refresh="emit('refresh')"
+    />
+
     <!-- State 1: No credentials yet — show form -->
-    <template v-if="!email.hasCredentials || showCredentials">
+    <template v-else-if="!email.imapConfigured || showCredentials">
       <div class="flex items-start justify-between gap-2">
         <p class="text-xs text-muted-foreground">
-          使用 Gmail App Password 直接以 IMAP 連線。完全跳過 OAuth，token 永不過期。
+          使用 Gmail App Password（或任何 IMAP 帳密）連線，不需要 Google Cloud 設定。修改 Google 密碼後需重新產生。
         </p>
         <Button
           type="button"
@@ -174,7 +221,7 @@ async function handleSaveCredentials() {
           </Button>
           <div class="flex gap-2">
             <Button
-              v-if="email.hasCredentials"
+              v-if="email.imapConfigured"
               type="button"
               size="sm"
               variant="ghost"
@@ -192,6 +239,31 @@ async function handleSaveCredentials() {
           </div>
         </div>
       </form>
+    </template>
+
+    <!-- State 2b: IMAP stored but Google is the active connection -->
+    <template v-else-if="email.provider !== 'imap'">
+      <div class="flex items-center gap-2 text-sm">
+        <CheckCircle class="h-4 w-4 text-muted-foreground" />
+        <span>已儲存 IMAP 帳密（{{ email.user }}），目前未使用</span>
+      </div>
+      <div class="flex justify-end gap-2">
+        <Button
+          size="sm"
+          :disabled="submitting"
+          @click="handleUseImap"
+        >
+          改用 App Password
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          @click="showCredentials = true"
+        >
+          修改授權
+          <ChevronDown class="ml-1 h-4 w-4" />
+        </Button>
+      </div>
     </template>
 
     <!-- State 2: Configured -->

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { ImapFlow, type ImapFlowOptions, type MailboxLockObject, type SearchObject } from 'imapflow'
-import { simpleParser } from 'mailparser'
 import { getSetting, KEYS } from '@/services/settings.js'
 import { describeMailboxError } from '../errors.js'
+import { parseRawEmail } from '../parse.js'
 import type {
   EmailProvider,
   EmailMessage,
@@ -10,7 +10,6 @@ import type {
   MessageRef,
   SearchCriteria,
   VerifyResult,
-  Attachment,
 } from '../types.js'
 
 export interface GmailImapConfig {
@@ -130,26 +129,7 @@ export class GmailImapProvider implements EmailProvider {
           const msg = await client.fetchOne(uid, { source: true }, { uid: true })
           if (!msg || !msg.source || msg.uid !== Number(uid)) return null
 
-          const parsed = await simpleParser(msg.source)
-          const attachments: Attachment[] = (parsed.attachments ?? []).map((a) => ({
-            filename: a.filename ?? 'attachment',
-            contentType: a.contentType ?? 'application/octet-stream',
-            data: a.content,
-          }))
-
-          const text = parsed.text ?? ''
-          const html = typeof parsed.html === 'string' ? parsed.html : ''
-          return {
-            id: ref.id,
-            subject: parsed.subject ?? '',
-            from: parsed.from?.text ?? '',
-            fromAddress: parsed.from?.value.length === 1 ? parsed.from.value[0].address ?? '' : '',
-            date: parsed.date ?? null,
-            text,
-            html,
-            snippet: (text || html.replace(/<[^>]+>/g, ' ')).slice(0, 500),
-            attachments,
-          }
+          return parseRawEmail(ref.id, msg.source)
         },
       }
       return await fn(session)
