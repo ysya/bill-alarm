@@ -92,12 +92,36 @@ describe('per-user calendar feed', () => {
 
     await prisma.bill.update({ where: { id: bill.id }, data: { amount: 570 } })
     const partial = await feed()
+    // Default prefs remind D-3 and D-1 at 09:00 local — at absolute times, not
+    // relative to the all-day event's midnight start.
     expect(partial.match(/BEGIN:VALARM/g)).toHaveLength(2)
-    expect(partial).toContain(`尚需備款 ${formatAmount(70)}`)
+    const at = (d: number) => new Date(2026, 11, d, 9).toISOString().replace(/[-:]/g, '').replace('.000', '')
+    expect(partial).toContain(`TRIGGER;VALUE=DATE-TIME:${at(28)}`)
+    expect(partial).toContain(`TRIGGER;VALUE=DATE-TIME:${at(30)}`)
+    expect(partial).not.toMatch(/TRIGGER:-PT/)
+    expect(partial).toContain(`尚需備款 ${formatAmount(70)}（3 天後）`)
     expect(partial).not.toContain('待確認扣款')
 
     await prisma.bill.update({ where: { id: bill.id }, data: { status: 'paid' } })
     expect(await feed()).not.toContain(bill.id)
+  })
+
+  it('mirrors the user\'s reminder days and time, and drops alarms when reminders are off', async () => {
+    const user = await prisma.user.create({ data: { username: 'alarm-owner', passwordHash: 'x:y', icsFeedToken: 'alarm-owner-token' } })
+    const bank = await prisma.bank.create({ data: { name: 'AlarmBank', emailSenderPattern: 'x@x', emailSubjectPattern: 'b', userId: user.id } })
+    await prisma.bill.create({ data: { bankId: bank.id, billingPeriod: '2027-01', dueDate: '2027-01-20', amount: 900 } })
+    const feed = async () => (await (await app.request('/api/calendar/feed/alarm-owner-token.ics')).text()).replace(/\r\n[ \t]/g, '')
+    const at = (d: number, h: number, m: number) => new Date(2027, 0, d, h, m).toISOString().replace(/[-:]/g, '').replace('.000', '')
+
+    await prisma.notificationPreference.create({ data: { userId: user.id, remindDays: '[7,0]', remindTime: '20:30' } })
+    const custom = await feed()
+    expect(custom.match(/BEGIN:VALARM/g)).toHaveLength(2)
+    expect(custom).toContain(`TRIGGER;VALUE=DATE-TIME:${at(13, 20, 30)}`)
+    expect(custom).toContain(`TRIGGER;VALUE=DATE-TIME:${at(20, 20, 30)}`)
+    expect(custom).toContain('帳單到期（今天）')
+
+    await prisma.notificationPreference.update({ where: { userId: user.id }, data: { remindDays: '[]' } })
+    expect(await feed()).not.toContain('BEGIN:VALARM')
   })
 
   it("deactivated user's token is dead", async () => {
