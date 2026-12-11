@@ -53,4 +53,4 @@ export interface EmailProvider {
   fetchOne(id: string): Promise<EmailMessage | null>
 }
 
-export type EmailProviderName = 'gmail-imap'
+export type EmailProviderName = 'gmail-imap' | 'gmail-api'

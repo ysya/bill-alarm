@@ -20,7 +20,14 @@ export interface ConfigStatus {
 }
 
 export interface EmailStatus {
+  /** Which connection scans use. */
+  provider: 'imap' | 'gmail-oauth'
+  /** The active connection is set up. */
   hasCredentials: boolean
+  imapConfigured: boolean
+  google: { email: string | null, linked: boolean, ownClient: boolean, clientId: string | null }
+  /** Redirect URI to register on the Google OAuth client; whether the server has a default client. */
+  oauth: { redirectUri: string, defaultClient: boolean }
   // Only present when fetched with getEmailStatus(true) (?verify=1) — the
   // default lazy fetch skips the live IMAP probe and omits these.
   connected?: boolean

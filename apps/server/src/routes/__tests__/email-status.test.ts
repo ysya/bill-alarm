@@ -56,7 +56,9 @@ describe('GET /api/email/status is lazy by default, only probes IMAP with ?verif
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body).toEqual({
-      hasCredentials: true, host: 'imap.gmail.com', port: 993, user: 'me@gmail.com',
+      provider: 'imap', hasCredentials: true, imapConfigured: true, host: 'imap.gmail.com', port: 993, user: 'me@gmail.com',
+      google: { email: null, linked: false, ownClient: false, clientId: null },
+      oauth: { redirectUri: expect.stringMatching(/\/api\/email\/oauth\/callback$/), defaultClient: false },
       health: { failingSince: null, lastError: null, authFailed: false, lastOkAt: null },
     })
     expect(verifyConnectionForMock).not.toHaveBeenCalled()

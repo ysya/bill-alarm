@@ -4,11 +4,11 @@ Self-hosted credit card bill tracker with automatic email parsing and payment re
 
 Scans each user's mailbox via IMAP for credit card statements, extracts bill amounts and due dates from PDF attachments, and sends reminders via Telegram and a personal ICS calendar feed.
 
-Gmail scans cover both inbox and archived messages through the All Mail folder, using the configured date range and bank sender filters. Other IMAP hosts scan INBOX.
+Gmail scans cover both inbox and archived messages (IMAP: the All Mail folder; Google OAuth: everything except spam and trash), using the configured date range and bank sender filters. Other IMAP hosts scan INBOX.
 
 ## Features
 
-- **Automatic email scanning** - Periodically fetches credit card statement emails via per-user IMAP (Gmail App Password or any IMAP host)
+- **Automatic email scanning** - Periodically fetches credit card statement emails per user, either through Google OAuth (read-only Gmail API access) or IMAP (Gmail App Password or any IMAP host). Both can be stored; one is active.
 - **Scan recovery** - Open the relevant mailbox or bank PDF password settings from a scan error, then retry the individual message when its mailbox identity is available.
 - **Statement import** - Scans PDF and ZIP attachments, extracts labeled amounts and dates from email bodies, and queues statement-link notices for manual entry or PDF upload. Review corrected statements side by side before applying them.
 - **Statement breakdown** - Supported bank formats also show previous balances, payments, new charges, interest, or late fees. Existing bills with a saved PDF can recover these fields from the bill detail page.
@@ -86,6 +86,21 @@ docker compose pull && docker compose up -d
 
 **⚠️ 重要警告**：一旦設定過 `ENCRYPTION_KEY` 並存入加密資料後，**更換或遺失這把金鑰會讓所有已加密的值永久無法還原**（目前沒有金鑰輪替 / 重新加密機制）。請務必妥善備份 `ENCRYPTION_KEY`；已有加密資料後不要隨意變更它。
 
+#### Gmail 連線方式
+
+設定 → 資料來源 → 信箱授權 有兩種方式，可以兩種都存著、隨時切換：
+
+| | App Password（IMAP） | Google 授權（OAuth） |
+|---|---|---|
+| 權限 | 整個信箱（IMAP 可讀寫） | 只有 `gmail.readonly` |
+| 需要的設定 | 開兩步驟驗證後產生 App Password | 一個 Google Cloud OAuth client |
+| 改 Google 密碼後 | 失效，需重新產生 | 失效，需重新連結（含 Gmail 權限的 token 也會被撤銷） |
+| 不能用的情況 | 進階保護計畫、只用安全金鑰的兩步驟驗證、部分公司帳號 | — |
+
+**Google 授權設定**：建議每位使用者用自己的 Google 帳號，在 Google Cloud 的 Google Auth Platform 建立 **Personal mode** client（自用免審核，refresh token 不會 7 天就過期；但只有建立者本人能授權）。應用程式類型選「網頁應用程式」，重新導向 URI 填 `<APP_BASE_URL>/api/email/oauth/callback`（設定頁會顯示並可複製），並在 API 程式庫啟用 Gmail API。之後在設定頁貼上 Client ID／Secret 並按「連結 Google 帳號」。
+
+想讓全家共用同一個 client 時，管理員可以設定 `GOOGLE_OAUTH_CLIENT_ID`／`GOOGLE_OAUTH_CLIENT_SECRET`（需為 External 類型；停在 Testing 狀態時 token 7 天就會過期，未驗證的 app 最多 100 位使用者）。
+
 #### `IMAP_ALLOW_PRIVATE_HOSTS`（選用）
 
 預設只允許連到公開網路上的 IMAP 主機（連接埠 993 或 143），避免成員用「測試連線」探測內網服務。若確實要連本機或區網的 IMAP（例如 mail bridge），設定 `IMAP_ALLOW_PRIVATE_HOSTS=true`。
@@ -101,7 +116,7 @@ Docker image 已固定 `ENV TZ=Asia/Taipei`（見 `Dockerfile`），逾期判定
 ## Multi-Tenant 架構
 
 每位使用者各自管理：
-- **信箱授權** (設定 → 資料來源) — 連接 Gmail 或 IMAP 伺服器，掃描帳單郵件
+- **信箱授權** (設定 → 資料來源) — 以 Google 授權（唯讀）或 App Password／IMAP 連接信箱，掃描帳單郵件
 - **已啟用銀行** — 選擇支援的銀行清單，用於帳單解析
 - **通知偏好**（設定 → 通知）可調整到期提醒、新帳單及逾期通知。開啟「提醒我確認自動扣款」後，已備足的帳單會在截止日隔天上午 9 點起，透過已綁定的 Telegram 或訂閱的行事曆提醒一次。
 - **個人日曆訂閱（ICS Feed）** — 產生個人化訂閱網址，可訂閱到 Google Calendar、Apple 行事曆、Outlook 等任何支援 iCalendar 的應用程式
@@ -149,7 +164,7 @@ pnpm dev:web      # Nuxt on :3001 (proxies /api to :3100)
 - **Backend**: Hono.dev on Node.js
 - **Database**: Prisma + SQLite
 - **Notifications**: Telegram Bot API + ICS calendar feed (per-user, token-based subscription)
-- **Email**: Per-user IMAP (Gmail App Password or any IMAP host)
+- **Email**: Per-user Gmail API via Google OAuth (read-only) or IMAP (Gmail App Password or any IMAP host)
 - **LLM (optional)**: Gemini, OpenAI, or Ollama — configurable fallback for bill parsing
 
 ## License

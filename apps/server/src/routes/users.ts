@@ -4,6 +4,7 @@ import { z } from 'zod'
 import prisma from '@/prisma.js'
 import { hashPassword, destroyUserSessions } from '@/services/auth.js'
 import { adminOnly } from '@/middleware/admin-only.js'
+import { mailboxConfigured, type MailboxOwner } from '@/services/email/index.js'
 import { credsSchema, passwordSchema } from './auth.js'
 
 // Admin-only: every route in this router requires adminOnly (mounted below),
@@ -11,13 +12,13 @@ import { credsSchema, passwordSchema } from './auth.js'
 const app = new Hono()
 app.use('*', adminOnly)
 
-function toDTO(u: { id: string; username: string; role: string; telegramChatId: string | null; imapUser: string | null; imapPassword: string | null; deletedAt: Date | null; createdAt: Date }) {
+function toDTO(u: MailboxOwner & { id: string; username: string; role: string; telegramChatId: string | null; deletedAt: Date | null; createdAt: Date }) {
   return {
     id: u.id,
     username: u.username,
     role: u.role,
     telegramBound: !!u.telegramChatId,
-    emailConfigured: !!(u.imapUser && u.imapPassword),
+    emailConfigured: mailboxConfigured(u),
     deletedAt: u.deletedAt,
     createdAt: u.createdAt,
   }

@@ -168,6 +168,13 @@ model User {
   imapPort          Int?
   imapUser          String?
   imapPassword      String?
+  // Which mailbox connection scans use: 'imap' (App Password / any IMAP host)
+  // or 'gmail-oauth' (Gmail API, read-only OAuth grant). Both can be stored.
+  mailboxProvider   String             @default("imap")
+  googleEmail       String?
+  googleClientId    String?            // null ⇒ GOOGLE_OAUTH_CLIENT_ID default
+  googleClientSecret String?           // encrypted at rest like imapPassword
+  googleRefreshToken String?           // encrypted at rest
   // Mailbox health, maintained by scans (services/mailbox-health.ts)
   mailboxFailingSince DateTime?
   mailboxLastError  String?
