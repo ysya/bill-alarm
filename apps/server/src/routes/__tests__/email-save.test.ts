@@ -1,8 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { setupTestDb } from '../../services/__tests__/helpers/test-db.js'
 
 setupTestDb()
 process.env.LOG_LEVEL = 'silent'
+
+// No real DNS in unit tests; host-guard.test.ts covers the policy itself.
+vi.mock('@/services/email/host-guard.js', () => ({ checkImapTarget: async () => null }))
 
 const { default: app } = await import('@/index.js')
 const { default: prisma } = await import('@/prisma.js')

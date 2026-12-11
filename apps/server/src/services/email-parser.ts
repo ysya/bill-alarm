@@ -1,6 +1,8 @@
 import { logger } from '@/index.js'
 import prisma from '@/prisma.js'
-import { getEmailProviderFor, type MailboxOwner, type SearchCriteria } from './email/index.js'
+import { getEmailProviderFor, type EmailProvider, type MailboxOwner, type SearchCriteria } from './email/index.js'
+import { describeMailboxError } from './email/errors.js'
+import { recordMailboxCheck, type MailboxCheck } from './mailbox-health.js'
 import { matchesBankEmail } from './email/statement-body.js'
 import { completedEmailIds, markEmailComplete, processStatementEmail } from './email/statement-message.js'
 import { getSetting, KEYS } from './settings.js'
@@ -40,6 +42,8 @@ export interface ScanResult {
   skippedDocuments: number
   reviewCount?: number
   skipReason?: string
+  /** Whether the mailbox itself was usable. Absent when no mailbox is configured. */
+  mailbox?: MailboxCheck
 }
 
 export interface ScanCallbacks {
@@ -54,7 +58,17 @@ export async function scanAndProcessEmails(user: ScanUser, callbacks?: ScanCallb
 
   // Mailbox is the more fundamental prerequisite: check it before spending a
   // query on banks, and report it even when the user has no banks configured.
-  const provider = getEmailProviderFor(user)
+  let provider: EmailProvider | null
+  try {
+    provider = getEmailProviderFor(user)
+  } catch (e) {
+    // e.g. the password is encrypted but ENCRYPTION_KEY is gone
+    const reason = `信箱設定無法使用：${(e as Error).message}`
+    result.errors.push({ stage: 'email_search', reason })
+    result.mailbox = { ok: false, auth: false, reason }
+    callbacks?.onStart?.(0)
+    return result
+  }
   if (!provider) {
     result.errors.push({
       stage: 'email_search',
@@ -75,6 +89,7 @@ export async function scanAndProcessEmails(user: ScanUser, callbacks?: ScanCallb
     return await provider.withSession(async (session) => {
       let messageRefs: { id: string }[]
       if (retry) {
+        result.mailbox = { ok: true }
         if (session.mailboxKey !== retry.mailboxKey) {
           result.errors.push({ stage: 'email_fetch', reason: '信箱或資料夾識別已變更，無法確認原信件，請重新掃描信箱' })
           callbacks?.onStart?.(0)
@@ -90,8 +105,12 @@ export async function scanAndProcessEmails(user: ScanUser, callbacks?: ScanCallb
         logger.info({ bankCount: banks.length, sinceDays: criteria.sinceDays }, 'Email scan criteria')
         try {
           messageRefs = await session.search(criteria)
+          result.mailbox = { ok: true }
         } catch (e) {
-          result.errors.push({ stage: 'email_search', reason: `郵件搜尋失敗：${(e as Error).message}` })
+          const failure = describeMailboxError(e)
+          const reason = failure.auth ? failure.reason : `郵件搜尋失敗：${(e as Error).message}`
+          result.errors.push({ stage: 'email_search', reason })
+          result.mailbox = { ok: false, auth: failure.auth, reason }
           callbacks?.onStart?.(0)
           return result
         }
@@ -169,10 +188,9 @@ export async function scanAndProcessEmails(user: ScanUser, callbacks?: ScanCallb
       return result
     })
   } catch (e) {
-    result.errors.push({
-      stage: 'email_search',
-      reason: `信箱連線失敗：${(e as Error).message}`,
-    })
+    const failure = describeMailboxError(e)
+    result.errors.push({ stage: 'email_search', reason: failure.reason })
+    result.mailbox = { ok: false, ...failure }
     callbacks?.onStart?.(0)
     return result
   }
@@ -248,6 +266,15 @@ export async function runScanWithLog(request: 'manual' | 'cron' | RetryTarget, u
     if (fatal) {
       // Surface as a structured error so callers see the same shape.
       result.errors.push({ stage: 'unexpected', reason: fatal })
+    }
+
+    if (result.mailbox) {
+      try {
+        await recordMailboxCheck(user.id, result.mailbox, { scheduled: trigger === 'cron' })
+      } catch (e) {
+        // Health bookkeeping must never turn a finished scan into a failure.
+        logger.error({ error: (e as Error).message }, 'Failed to record mailbox health')
+      }
     }
 
     scanEvents.emitEvent({

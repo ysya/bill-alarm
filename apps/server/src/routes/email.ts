@@ -5,6 +5,8 @@ import prisma from '@/prisma.js'
 import { GmailImapProvider } from '@/services/email/providers/gmail-imap.js'
 import { verifyConnectionFor } from '@/services/email/index.js'
 import { encryptSecret } from '@/services/secrets.js'
+import { checkImapTarget } from '@/services/email/host-guard.js'
+import { RESET_MAILBOX_HEALTH, mailboxHealthOf } from '@/services/mailbox-health.js'
 import { getAuthUser } from './auth.js'
 
 const app = new Hono()
@@ -19,6 +21,8 @@ const imapConfigSchema = z.object({
 // Test connection with provided IMAP credentials (does not save)
 app.post('/test', zValidator('json', imapConfigSchema), async (c) => {
   const cfg = c.req.valid('json')
+  const blocked = await checkImapTarget(cfg.host, cfg.port)
+  if (blocked) return c.json({ ok: false, error: blocked })
   const provider = new GmailImapProvider(cfg)
   const result = await provider.verify()
   return c.json(result)
@@ -29,9 +33,12 @@ app.post('/save', zValidator('json', imapConfigSchema.extend({
   provider: z.literal('gmail-imap').default('gmail-imap'),
 })), async (c) => {
   const { host, port, user, password } = c.req.valid('json')
+  const blocked = await checkImapTarget(host, port)
+  if (blocked) return c.json({ error: blocked }, 400)
   await prisma.user.update({
     where: { id: getAuthUser(c).id },
-    data: { imapHost: host, imapPort: port, imapUser: user, imapPassword: encryptSecret(password) },
+    // New credentials start a fresh health episode: the old failure no longer applies.
+    data: { imapHost: host, imapPort: port, imapUser: user, imapPassword: encryptSecret(password), ...RESET_MAILBOX_HEALTH },
   })
   return c.json({ success: true })
 })
@@ -47,6 +54,7 @@ app.get('/status', async (c) => {
     host: me.imapHost || 'imap.gmail.com',
     port: me.imapPort || 993,
     user: me.imapUser,
+    health: mailboxHealthOf(me),
   }
   if (c.req.query('verify') !== '1') return c.json(base)
 

@@ -117,7 +117,7 @@ export async function sendNewBillAlert(bill: Bill, bank: Bank, warning?: string)
   const lines: string[] = [
     usedLlm ? '<b>📨 收到新帳單（AI 解析）</b>' : '<b>📨 收到新帳單</b>',
     '',
-    `🏦 ${bank.name}`,
+    `🏦 ${escapeHtml(bank.name)}`,
     `💰 應繳金額：${formatAmount(bill.amount)}`,
   ]
   if (bill.minimumPayment) lines.push(`📉 最低應繳：${formatAmount(bill.minimumPayment)}`)
@@ -126,7 +126,7 @@ export async function sendNewBillAlert(bill: Bill, bank: Bank, warning?: string)
 
   if (warning) {
     lines.push('')
-    lines.push(`⚠️ 解析結果異常（${warning}），請核對後再繳費。`)
+    lines.push(`⚠️ 解析結果異常（${escapeHtml(warning)}），請核對後再繳費。`)
   }
 
   if (usedLlm) {
@@ -190,6 +190,25 @@ export async function sendDebitConfirmationReminder(bill: Bill, bank: Bank): Pro
     link ? `<a href="${escapeHtml(link)}">開啟帳單明細</a>` : `帳單明細：<code>/bills/${escapeHtml(bill.id)}</code>`,
   ].join('\n')
   return sendToUser(bank.userId, text)
+}
+
+/** Sent once per failing episode when a scheduled scan cannot use the mailbox. */
+export async function sendMailboxFailureAlert(userId: string, opts: { auth: boolean; reason: string; settingsUrl?: string }): Promise<SendOutcome> {
+  const lines = [
+    '<b>⚠️ 信箱無法連線，帳單掃描已暫停</b>',
+    '',
+    opts.auth
+      ? '信箱拒絕登入。若使用 Gmail App Password，修改 Google 密碼後所有 App Password 都會失效，請重新產生並到設定頁更新。'
+      : '排程掃描已連續失敗一段時間，新的帳單可能沒有被收進來。',
+    '',
+    `錯誤：<code>${escapeHtml(opts.reason.slice(0, 300))}</code>`,
+  ]
+  if (opts.settingsUrl) lines.push('', `<a href="${escapeHtml(opts.settingsUrl)}">前往信箱設定</a>`)
+  return sendToUser(userId, lines.join('\n'))
+}
+
+export async function sendMailboxRecovered(userId: string): Promise<SendOutcome> {
+  return sendToUser(userId, '<b>✅ 信箱已恢復連線</b>\n\n帳單掃描已恢復正常。建議到掃描紀錄確認中斷期間沒有漏掉的帳單。')
 }
 
 export async function sendTestMessage(chatId: string): Promise<boolean> {

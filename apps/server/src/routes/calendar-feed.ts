@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { createEvents, type EventAttributes, type Alarm } from 'ics'
 import prisma from '@/prisma.js'
 import { billDetailUrl, getSetting, KEYS } from '@/services/settings.js'
-import { DEFAULT_PREFS, POST_DUE_NOTIFY_HOUR } from '@/services/notification-prefs.js'
+import { getEffectivePrefs, POST_DUE_NOTIFY_HOUR } from '@/services/notification-prefs.js'
 import { BillStatus, fundingRemaining, isAwaitingDebit, statusLabel } from '@bill-alarm/shared/types'
 import { addDaysYMD } from '@bill-alarm/shared/date'
 import { formatAmount } from '@bill-alarm/shared/format'
@@ -30,7 +30,7 @@ app.get('/feed/:token{[^/]+\\.ics}', async (c) => {
   const token = c.req.param('token').replace(/\.ics$/, '')
   const owner = await prisma.user.findFirst({
     where: { icsFeedToken: token, deletedAt: null },
-    select: { id: true, notificationPreference: { select: { notifyDebitConfirmation: true } } },
+    select: { id: true },
   })
   if (!owner) return c.text('Not Found', 404)
 
@@ -43,7 +43,8 @@ app.get('/feed/:token{[^/]+\\.ics}', async (c) => {
     orderBy: { dueDate: 'asc' },
   })
 
-  const prefs = owner.notificationPreference ?? DEFAULT_PREFS
+  const prefs = await getEffectivePrefs(owner.id)
+  const [remindHour, remindMinute] = prefs.remindTime.split(':').map(Number)
   const baseUrl = await getSetting(KEYS.APP_BASE_URL)
   const events: EventAttributes[] = bills.map((bill) => {
     const awaitingDebit = isAwaitingDebit(bill)
@@ -61,10 +62,15 @@ app.get('/feed/:token{[^/]+\\.ics}', async (c) => {
         reminder = `尚需備款 ${formatAmount(fundingRemaining(bill))}`
         label += `，${reminder}`
       }
-      alarms = [
-        { action: 'display', description: `${reminder}（明天）`, trigger: { hours: 24, before: true } },
-        { action: 'display', description: `${reminder}（1 小時前）`, trigger: { hours: 1, before: true } },
-      ]
+      // Bills are all-day events, so a relative trigger counts back from local
+      // midnight: "24h before" rang at 00:00 the day before and "1h before" at
+      // 23:00 the night before. Use absolute times instead, mirroring the
+      // user's Telegram reminder days and time.
+      alarms = prefs.remindDays.map(d => ({
+        action: 'display' as const,
+        description: d === 0 ? `${reminder}（今天）` : `${reminder}（${d} 天後）`,
+        trigger: [...dateToArray(addDaysYMD(bill.dueDate, -d)), remindHour, remindMinute] as [number, number, number, number, number],
+      }))
     }
     return {
       uid: `bill-${bill.id}@bill-alarm`,

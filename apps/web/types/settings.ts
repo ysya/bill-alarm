@@ -1,6 +1,10 @@
-export type { NotificationPrefsDTO, LastDeliveryDTO, OnboardingStatusDTO } from '@bill-alarm/shared/types'
+import type { MailboxHealthDTO } from '@bill-alarm/shared/types'
+
+export type { NotificationPrefsDTO, LastDeliveryDTO, OnboardingStatusDTO, MailboxHealthDTO } from '@bill-alarm/shared/types'
 
 export interface ConfigStatus {
+  /** Env var names that override the matching settings (read-only in the UI). */
+  envLocked: string[]
   telegram: { isConfigured: boolean, boundCount: number }
   scan: { interval: number, rangeDays: number, queryExtra: string }
   gemini: { isConfigured: boolean }
@@ -25,6 +29,7 @@ export interface EmailStatus {
   host: string
   port: number
   user: string | null
+  health: MailboxHealthDTO
 }
 
 export const SCAN_INTERVAL_OPTIONS = [

@@ -267,7 +267,7 @@ Schema 中 `Bill.bank` 是必要關聯且未指定 `onDelete`（`schema.prisma:5
 - `GET /api/bills/:id` 模式是 `ownBill()` findFirst + 再 findUnique with include（`bills.ts:117-128`），一次 findFirst 帶 include 即可，少一輪 DB。
 - `/summary` 把全部 pending rows 拉進記憶體算總和（`bills.ts:35-44`），可用 `prisma.bill.aggregate({ _sum, _count })`。
 
-### 4.5 Settings 表的 env 優先序是好設計，但有一個小陷阱（低）— ➡️ 追蹤中
+### 4.5 Settings 表的 env 優先序是好設計，但有一個小陷阱（低）— ✅ 已於 2026-12 處理（`/api/config/status` 回傳 `envLocked`，設定頁唯讀顯示，寫入被 env 覆蓋的鍵回 409）
 
 `getSetting` 的「env 蓋 DB」（`settings.ts:41-50`）合理，但 UI 的 config 頁不知道某鍵已被 env 鎖定——admin 在 UI 改了 `LLM_PROVIDER`，若 env 有值，改動寫進 DB 卻永遠不生效，UI 也顯示不出「目前由環境變數控制」。建議 `GET /api/config/status` 回傳每鍵的 `source: 'env' | 'db' | 'default'`，UI 對 env 鎖定的欄位顯示唯讀提示。
 
@@ -285,7 +285,7 @@ Schema 中 `Bill.bank` 是必要關聯且未指定 `onDelete`（`schema.prisma:5
 
 **建議**：(1) banks 列表對 `pdfPassword` 遮罩（回 `hasPdfPassword: true`），編輯時走單獨端點或「留空=不變更」語意；(2) 若要進一步，用 `ENCRYPTION_KEY` env 對三類 secret 做 at-rest 加密（AES-GCM 一個 helper 就夠），DB 檔案外洩時不至於直接暴露身分證字號與信箱密碼。
 
-### 5.2 `POST /api/email/test` 可當內網探測器（低）— ➡️ 追蹤中
+### 5.2 `POST /api/email/test` 可當內網探測器（低）— ✅ 已於 2026-12 處理（`services/email/host-guard.ts`：只允許 993/143 且主機須解析到公開位址，`IMAP_ALLOW_PRIVATE_HOSTS=true` 可關閉）
 
 任何登入者（含 member）可指定任意 host:port 讓伺服器發起 IMAP 連線（`email.ts:19-24`），錯誤訊息回傳 connect refused/timeout 等差異，等於一個內網 port scanner。家庭環境成員可信任，風險低；若要收斂，限制 host allowlist（`imap.gmail.com` 起步）與 2.5 的 rate limit 即可，與 3.2 的「誠實化」方向一致。
 
@@ -352,7 +352,7 @@ Schema 中 `Bill.bank` 是必要關聯且未指定 `onDelete`（`schema.prisma:5
 - 「Notifications: Telegram Bot API + **Google Calendar API**」「Email: **Gmail API (OAuth 2.0)**」：同 README 的漂移。
 - 對 AI 輔助開發的專案來說，CLAUDE.md 錯誤會被每一次 session 繼承，優先級比 README 高。
 
-### 8.3 死程式碼清單（逐項驗證過）— 🟡 部分已處理（`radix-vue`、`TEMPLATE_PRESETS`、`Bill.calendarEventId`、`getPdfBuffers` 的 `zipPassword` 參數、`email-pdf-extract.ts` 已清除或修好；`db:seed` 腳本、`DEFAULT_NOTIFICATION_RULES`、`NOTIFICATION_CHANNEL_LABELS`、`getMultiple()` 仍是零引用死碼）
+### 8.3 死程式碼清單（逐項驗證過）— ✅ 已於 2026-12 清完（`db:seed`、`DEFAULT_NOTIFICATION_RULES`、`NOTIFICATION_CHANNEL_LABELS`、`getMultiple()` 已移除）
 
 | 項目 | 位置 | 說明 |
 |------|------|------|

@@ -157,11 +157,21 @@ export interface NotificationPrefsDTO {
 }
 
 /** GET /onboarding-status — 儀表板設定進度卡 */
+/** Mailbox access as last seen by a scan. `failingSince` null ⇒ healthy (or never scanned). */
+export interface MailboxHealthDTO {
+  failingSince: string | null
+  lastError: string | null
+  /** The server rejected the credentials (e.g. a revoked App Password). */
+  authFailed: boolean
+  lastOkAt: string | null
+}
+
 export interface OnboardingStatusDTO {
   emailConfigured: boolean
   hasActiveBank: boolean
   botConfigured: boolean
   telegramBound: boolean
+  mailbox: MailboxHealthDTO
 }
 
 export interface BillBreakdownItem {

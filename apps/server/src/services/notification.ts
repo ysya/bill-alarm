@@ -18,6 +18,22 @@ async function logNotification(
   })
 }
 
+/**
+ * No bot token / no Telegram binding is a standing condition, not a delivery
+ * attempt that might succeed on retry. Record it once per bill and message per
+ * day — enough for the settings page to show why nothing arrives — instead of
+ * a failed row on every 15-minute tick (for an unpaid overdue bill that was 96
+ * rows a day, indefinitely). Sending is still retried each tick, so binding
+ * Telegram later the same day still delivers.
+ */
+async function logUnavailableOncePerDay(billId: string, message: string, error: string | undefined, todayStart: Date) {
+  const logged = await prisma.notificationLog.findFirst({
+    where: { billId, message, sentAt: { gte: todayStart } },
+    select: { id: true },
+  })
+  if (!logged) await logNotification(billId, 'telegram', message, false, error)
+}
+
 export async function processNewBill(bill: Bill, bank: Bank, warning?: string): Promise<void> {
   logger.info('Processing new bill notifications')
 
@@ -85,6 +101,10 @@ export async function processReminders(now: Date = new Date()): Promise<void> {
 
         try {
           const r = await sendBillReminder(bill, bill.bank)
+          if (r.unavailable) {
+            await logUnavailableOncePerDay(bill.id, message, r.error, todayStart)
+            continue
+          }
           await logNotification(bill.id, 'telegram', message, r.ok, r.error)
         } catch (e) {
           await logNotification(bill.id, 'telegram', message, false, (e as Error).message)
@@ -141,8 +161,15 @@ export async function processOverdueBills(now: Date = new Date()): Promise<void>
 
     const send = awaitingDebit ? sendDebitConfirmationReminder : sendOverdueWarning
     const r = await send(bill, bill.bank)
-    // The same preference enables ICS alarms for users without a Telegram target.
+    // The debit-confirmation preference also drives the ICS alarm, so
+    // ICS-only users are covered there; no need to record anything.
     if (awaitingDebit && r.unavailable) continue
+    if (r.unavailable) {
+      const todayStart = new Date(now)
+      todayStart.setHours(0, 0, 0, 0)
+      await logUnavailableOncePerDay(bill.id, message, r.error, todayStart)
+      continue
+    }
     await logNotification(bill.id, 'telegram', message, r.ok, r.error)
   }
 }
