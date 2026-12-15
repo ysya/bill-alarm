@@ -33,8 +33,9 @@ Banks with a hardcoded regex parser:
 | 國泰世華 | cathay |
 | 滙豐銀行（台灣） | hsbc_tw |
 | 星展銀行（台灣） | dbs |
+| 彰化銀行 | chb |
 
-More banks ship as presets without a hardcoded parser — 彰化銀行 (`chb`) and 台北富邦 (`fubon`) — these parse via a user-configured template rule or the LLM fallback instead. See `BANK_PRESETS` in `packages/shared/constants.ts` for the full preset list, or add any other bank as a fully custom entry in the settings page.
+台北富邦 (`fubon`) is available as a preset and uses a user-configured template or the LLM fallback. See `BANK_PRESETS` in `packages/shared/constants.ts` for the full preset list, or add any other bank as a fully custom entry in the settings page.
 
 ## Deployment
 

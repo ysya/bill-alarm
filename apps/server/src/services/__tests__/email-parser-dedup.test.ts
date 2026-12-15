@@ -4,6 +4,7 @@ import AdmZip from 'adm-zip'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import { BANK_PRESETS } from '@bill-alarm/shared/constants'
 import { addDaysYMD, todayYMD, deriveBillingPeriod } from '@bill-alarm/shared/date'
 import type { EmailMessage, EmailSession } from '../email/types.js'
 import { setupTestDb } from './helpers/test-db.js'
@@ -98,6 +99,16 @@ describe('statement acquisition', () => {
     expect(readStatementBody(message('8', [], { text: '請至以下連結查看本期帳單\nhttps://test.example/card' }))?.kind).toBe('link')
     expect(matchesBankEmail({ ...email, fromAddress: 'me@sub.bank.example' }, { emailSenderPattern: 'bank.example', emailSubjectPattern: subject })).toBe(true)
     expect(matchesBankEmail({ ...email, fromAddress: 'cards@bank.example.attacker.test' }, { emailSenderPattern: from, emailSubjectPattern: subject })).toBe(false)
+  })
+
+  it('matches Chang Hwa card bills but excludes consolidated statements from the same sender', () => {
+    const preset = BANK_PRESETS.find(bank => bank.code === 'chb')!
+    const filter = { emailSenderPattern: preset.emailSender, emailSubjectPattern: preset.emailSubject }
+    const fromAddress = 'service@bill.chb.com.tw'
+    const card = message('49', [], { fromAddress, subject: '彰化銀行2026年11月份信用卡帳單(信件編號:0000-0000)' })
+    const account = message('50', [], { fromAddress, subject: '彰化銀行2026年11月份綜合對帳單(信件編號:0000-0000)' })
+    expect(matchesBankEmail(card, filter)).toBe(true)
+    expect(matchesBankEmail(account, filter)).toBe(false)
   })
 
   it('skips Chang Hwa consolidated account statements before bill parsing and remembers the skip', async () => {

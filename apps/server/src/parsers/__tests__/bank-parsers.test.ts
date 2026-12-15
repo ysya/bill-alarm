@@ -30,6 +30,32 @@ describe('hardcoded bank parsers', () => {
     expect(parser.parseStatementDetails?.('2026/04/15\n33,000\n2026\n04\n15\n,')).toBeNull()
   })
 
+  it('preserves a CHB credit balance and a printed zero minimum', () => {
+    const text = FIXTURES.chb.text.normalize('NFKC')
+      .replace('5,000\n-\n4,000\n-\n200\n+\n12,000', '500\n-\n500\n-\n200\n+\n0')
+      .replace('12,800\n1,280', '-200\n0')
+    expect(getHardcodedParser('chb')?.parse(text)).toEqual({
+      previousAmountDue: 500, paymentsReceived: 500, newCharges: 0,
+      amount: -200, minimumPayment: 0, dueDate: '2026-01-15', billingPeriod: '2025-12',
+    })
+  })
+
+  it('rejects CHB account summaries, impossible dates and incomplete payment rows', () => {
+    const parser = getHardcodedParser('chb')!
+    expect(parser.parse('彰化銀行 綜合對帳單\n活期存款\n2025/12/30\n2026/01/15\n12,800')).toBeNull()
+    expect(parser.parse(FIXTURES.chb.text.replace('2026/01/15', '2026/02/30'))).toBeNull()
+    expect(parser.parse(FIXTURES.chb.text.replace('1,280\n', ''))).toBeNull()
+    expect(parser.parse(FIXTURES.chb.text.replace('1,280', '1,2,80'))).toBeNull()
+    expect(parser.parse(FIXTURES.chb.text.replace('12,800', '10,800'))).toBeNull()
+  })
+
+  it('keeps a negative CHB opening balance when enriching a template result', () => {
+    const text = FIXTURES.chb.text.replace('5,000', '-500').replace('12,800', '7,300')
+    expect(getHardcodedParser('chb')?.parseStatementDetails?.(text)).toEqual({
+      previousAmountDue: -500, paymentsReceived: 4000, newCharges: 12000,
+    })
+  })
+
   it('records a DBS overpayment statement as no-payment on its statement date', () => {
     const text = FIXTURES.dbs.text
       .replace('2026/04/13', '無需繳款')

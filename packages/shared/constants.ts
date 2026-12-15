@@ -16,6 +16,6 @@ export const BANK_PRESETS: BankPreset[] = [
   { code: 'cathay', name: '國泰世華', emailSender: 'service@pxbillrc01.cathaybk.com.tw', emailSubject: '國泰世華銀行信用卡', passwordHint: '身分證字號' },
   { code: 'hsbc_tw', name: '滙豐銀行（台灣）', emailSender: 'cards@estatements.hsbc.com.tw', emailSubject: '信用卡帳單', passwordHint: '身分證字號' },
   { code: 'dbs', name: '星展銀行（台灣）', emailSender: 'eservicetw@dbs.com', emailSubject: '信用卡電子對帳單', passwordHint: '身分證字號後4碼+生日月日4碼' },
-  { code: 'chb', name: '彰化銀行', emailSender: 'service@bill.chb.com.tw', emailSubject: '綜合對帳單', passwordHint: '身分證字號' },
+  { code: 'chb', name: '彰化銀行', emailSender: 'service@bill.chb.com.tw', emailSubject: '信用卡帳單', passwordHint: '身分證字號' },
   { code: 'fubon', name: '台北富邦', emailSender: 'rs@cf.taipeifubon.com.tw', emailSubject: '信用卡帳單', passwordHint: '身分證字號' },
 ]

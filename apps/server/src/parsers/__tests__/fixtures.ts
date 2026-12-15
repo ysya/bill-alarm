@@ -1,4 +1,4 @@
-// Synthetic, de-identified characterization fixtures for the 8 hardcoded bank
+// Synthetic, de-identified characterization fixtures for the hardcoded bank
 // parsers. Every value is fake: ROC year 115 (= AD 2026), obviously-round
 // amounts, no card numbers / names / addresses. Each `text` is hand-built to
 // hit its parser's FIRST-priority regex (see per-bank notes), and each
@@ -145,6 +145,25 @@ export const FIXTURES: Record<string, ParserFixture> = {
     expected: {
       previousAmountDue: 9000, paymentsReceived: 8000, newCharges: 32000,
       amount: 33000, dueDate: '2026-04-15', minimumPayment: 3300, billingPeriod: '2026-04',
+    },
+  },
+
+  // CHB uses compatibility ideographs and prints the arithmetic operators on separate lines.
+  chb: {
+    text: [
+      '2025年12月　　　信用卡帳單',
+      '結帳日', '繳款截止日',
+      '自動扣款說明', '請於繳款截止日前存入款項',
+      '2025/12/30', '2026/01/15', '',
+      '上期應繳總額', '上期繳款金額(註)', '退款及調整金額', '本期新增金額', '',
+      '5,000', '-', '4,000', '-', '200', '+', '12,000',
+      '本期應繳總額', '最低應繳金額', '本期現金回饋', '本月循環利率', '',
+      '=', '12,800', '1,280', '200', '8.50%',
+      '信用額度', '預借現金額度', '100,000', '10,000',
+    ].join('\n'),
+    expected: {
+      previousAmountDue: 5000, paymentsReceived: 4000, newCharges: 12000,
+      amount: 12800, dueDate: '2026-01-15', minimumPayment: 1280, billingPeriod: '2025-12',
     },
   },
 
